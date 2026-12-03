@@ -1,10 +1,8 @@
-use std::path::Path;
-
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(has_donate_qr)");
-    let qr_path = Path::new("assets/donate_qr.png");
-    println!("cargo:rerun-if-changed=assets/donate_qr.png");
-    if qr_path.exists() {
-        println!("cargo:rustc-cfg=has_donate_qr");
+    let has_qr = std::path::Path::new("assets/donate_qr.png").exists();
+    if has_qr {
+        println!("cargo::rustc-cfg=has_donate_qr");
     }
+    slint_build::compile("ui/main.slint").unwrap();
 }

@@ -1,8 +1,8 @@
-[package]
+﻿[package]
 name = "rustcal_android"
 version = "0.3.1"
 edition = "2021"
-description = "RustCal calendar and task manager built with Rust and egui"
+description = "RustCal calendar and task manager built with Rust and Slint"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -12,10 +12,8 @@ name = "rustcal_android"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.31.1", features = ["android-native-activity"] }
-egui = "0.31.1"
-egui_extras = { version = "0.31.1", features = ["image"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+slint = { version = "1.19.1", features = ["backend-android-activity-06", "image-default-formats"] }
+image = { version = "0.25" }
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 chrono = { version = "0.4.38", features = ["serde"] }
 uuid = { version = "1.11.0", features = ["v4", "serde"] }
@@ -28,11 +26,13 @@ encoding_rs = "0.8.35"
 chardetng = "0.1.17"
 ureq = "2.10"
 
+[build-dependencies]
+slint-build = "1.19"
+
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd = "0.15.0"
 
 [target.'cfg(target_os = "android")'.dependencies]
-winit = { version = "0.30.9", default-features = false, features = ["android-native-activity"] }
 android_logger = "0.15.0"
 log = "0.4"
 

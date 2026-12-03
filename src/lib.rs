@@ -3,101 +3,76 @@
 pub mod app;
 pub mod db;
 pub mod models;
-pub mod sync;
-pub mod ui;
 pub mod platform;
+pub mod sync;
 
-use app::RustCalApp;
-use eframe::egui;
+use app::RustCalController;
+use slint::ComponentHandle;
 
-pub fn run_desktop() -> eframe::Result {
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([640.0, 480.0])
-            .with_title("RustCal - 日历与任务管理"),
-        ..Default::default()
-    };
-
-    eframe::run_native(
-        "RustCal",
-        options,
-        Box::new(|cc| {
-            egui_extras::install_image_loaders(&cc.egui_ctx);
-            let font_loaded = setup_fonts(&cc.egui_ctx);
-            Ok(Box::new(RustCalApp::new(cc, font_loaded)))
-        }),
-    )
+pub fn run_desktop() -> Result<(), slint::PlatformError> {
+    let mut controller = RustCalController::new()?;
+    controller.run()
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
+pub fn android_main(app: slint::android::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default().with_max_level(log::LevelFilter::Info),
     );
 
-    // AndroidApp supplies the real sandbox path. Keep all persistent RustCal data
-    // under the app-private files directory; never depend on process cwd.
+    // 1. 先初始化 Android JNI 句柄与数据目录环境变量
+    crate::platform::init_android_handles(app.vm_as_ptr(), app.activity_as_ptr());
+
+    let mut startup_notes: Vec<String> = Vec::new();
+
     if let Some(base) = app.internal_data_path() {
         let data_dir = base.join("rustcal");
         if let Err(error) = std::fs::create_dir_all(&data_dir) {
-            log::error!("Cannot create RustCal data directory {:?}: {error}", data_dir);
+            let msg = format!("Cannot create RustCal data directory {:?}: {error}", data_dir);
+            log::error!("{msg}");
+            startup_notes.push(msg);
         }
-        // SAFETY: this is called once at Android startup, before the app creates worker threads.
-        unsafe { std::env::set_var("RUSTCAL_DATA_DIR", data_dir) };
+        // SAFETY: called once at Android startup before spawning worker threads.
+        unsafe { std::env::set_var("RUSTCAL_DATA_DIR", &data_dir) };
     } else {
-        log::error!("Android did not provide an internal data path");
+        let msg = "Android did not provide an internal data path".to_string();
+        log::error!("{msg}");
+        startup_notes.push(msg);
     }
 
-    let options = eframe::NativeOptions {
-        android_app: Some(app),
-        ..Default::default()
-    };
+    // 2. 初始化 Slint Android 后端，再创建并运行 RustCalController
+    if let Err(error) = slint::android::init(app) {
+        let reason = format!("Slint Android init failed: {error}");
+        log::error!("{reason}");
+        keep_alive_after_failure(&reason);
+        return;
+    }
 
-    if let Err(error) = eframe::run_native(
-        "RustCal",
-        options,
-        Box::new(|cc| {
-            egui_extras::install_image_loaders(&cc.egui_ctx);
-            let font_loaded = setup_fonts(&cc.egui_ctx);
-            Ok(Box::new(RustCalApp::new(cc, font_loaded)))
-        }),
-    ) {
-        log::error!("RustCal Android startup failed: {error}");
+    match RustCalController::new_with_startup_notes(startup_notes) {
+        Ok(mut controller) => {
+            if let Err(error) = controller.run() {
+                log::error!("RustCal Android runtime error: {error}");
+                keep_alive_after_failure(&format!("运行时错误: {error}"));
+            }
+        }
+        Err(error) => {
+            log::error!("RustCal Android controller init failed: {error}");
+            keep_alive_after_failure(&format!("启动初始化失败: {error}"));
+        }
     }
 }
 
-/// Load a system CJK font where available. Android's system font directory is
-/// checked explicitly; egui's bundled default font remains the fallback.
-fn setup_fonts(ctx: &egui::Context) -> bool {
-    let mut fonts = egui::FontDefinitions::default();
-    let candidate_paths = [
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\msyh.ttf",
-        "/System/Library/Fonts/PingFang.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-        "/system/fonts/NotoSansCJK-Regular.ttc",
-        "/system/fonts/NotoSansSC-VF.ttf",
-        "/system/fonts/NotoSansCJKsc-Regular.otf",
-    ];
-
-    for path in candidate_paths {
-        if let Ok(data) = std::fs::read(path) {
-            fonts.font_data.insert(
-                "cjk_primary".to_owned(),
-                egui::FontData::from_owned(data).into(),
-            );
-            if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-                family.insert(0, "cjk_primary".to_owned());
-            }
-            if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
-                family.insert(0, "cjk_primary".to_owned());
-            }
-            ctx.set_fonts(fonts);
-            return true;
-        }
+#[cfg(target_os = "android")]
+fn keep_alive_after_failure(reason: &str) {
+    log::error!("Entering diagnostic hold loop because: {reason}");
+    if let Ok(win) = crate::app::MainWindow::new() {
+        win.set_is_mobile(true);
+        win.set_status_message(reason.into());
+        let _ = win.run();
+        return;
     }
-    false
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
 }

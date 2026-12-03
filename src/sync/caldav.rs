@@ -511,7 +511,7 @@ fn fetch_resource_at_url(
     };
     Ok(Some((item, etag)))
 }
-fn delete_remote(cfg:&SyncAccountConfig,a:&ureq::Agent,r:&Remote)->Result<()> {let e=r.etag.as_ref().ok_or_else(||anyhow::anyhow!("服务器未返回 ETag，拒绝无条件删除资源 {}",r.href))?;let mut q=SyncEngine::apply_auth(a.request("DELETE",&r.href),cfg).set("If-Match",e); match q.call(){Ok(x) if (200..300).contains(&x.status())||x.status()==404=>Ok(()),Err(ureq::Error::Status(404,_))=>Ok(()),Err(ureq::Error::Status(c,x))=>bail!("DELETE {} HTTP {} {}",r.href,c,x.status_text()),Err(ureq::Error::Transport(e))=>Err(e.into()),Ok(x)=>bail!("DELETE {} HTTP {}",r.href,x.status())}}
+fn delete_remote(cfg:&SyncAccountConfig,a:&ureq::Agent,r:&Remote)->Result<()> {let e=r.etag.as_ref().ok_or_else(||anyhow::anyhow!("服务器未返回 ETag，拒绝无条件删除资源 {}",r.href))?;let  q=SyncEngine::apply_auth(a.request("DELETE",&r.href),cfg).set("If-Match",e); match q.call(){Ok(x) if (200..300).contains(&x.status())||x.status()==404=>Ok(()),Err(ureq::Error::Status(404,_))=>Ok(()),Err(ureq::Error::Status(c,x))=>bail!("DELETE {} HTTP {} {}",r.href,c,x.status_text()),Err(ureq::Error::Transport(e))=>Err(e.into()),Ok(x)=>bail!("DELETE {} HTTP {}",r.href,x.status())}}
 #[derive(Debug, Default)]
 struct DavResponse {
     href: Option<String>,

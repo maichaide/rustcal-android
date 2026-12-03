@@ -1,0 +1,1987 @@
+import {
+    CheckBox,
+    ComboBox,
+    HorizontalBox,
+    LineEdit,
+    Palette,
+    ProgressIndicator,
+    ScrollView,
+    Slider,
+    TextEdit,
+    VerticalBox,
+} from "std-widgets.slint";
+
+export struct CalendarItem {
+    id: string,
+    name: string,
+    color: color,
+    is-visible: bool,
+    can-delete: bool,
+}
+
+export struct TodoSummaryItem {
+    id: string,
+    title: string,
+    priority: int,
+    completed: bool,
+    due-text: string,
+    is-overdue: bool,
+    description: string,
+    cal-color: color,
+}
+
+export struct MonthCellData {
+    day-text: string,
+    date-iso: string,
+    is-current-month: bool,
+    is-selected: bool,
+    is-today: bool,
+    has-events: bool,
+    bar-count: int,
+    bar0: color,
+    bar1: color,
+    bar2: color,
+    bar3: color,
+}
+
+export struct WeekDaySection {
+    header: string,
+    date-iso: string,
+    is-selected: bool,
+    items-text: string,
+    has-events: bool,
+}
+
+export struct DayHourRow {
+    hour-label: string,
+    events-text: string,
+    has-events: bool,
+}
+
+export struct YearMonthCard {
+    month-num: int,
+    title: string,
+    count-text: string,
+    has-events: bool,
+    is-selected: bool,
+}
+
+export struct YearDetailItem {
+    event-id: string,
+    date-iso: string,
+    date-label: string,
+    time-label: string,
+    summary: string,
+    urgency-color: color,
+}
+
+export struct YearMonthGroup {
+    header: string,
+    count-label: string,
+    has-events: bool,
+    items: [YearDetailItem],
+}
+
+export struct InspectorEventItem {
+    id: string,
+    summary: string,
+    urgency-label: string,
+    urgency-color: color,
+    recurrence-label: string,
+    has-recurrence: bool,
+    time-desc: string,
+    reminder-desc: string,
+    has-reminder: bool,
+    description: string,
+}
+
+component CompactButton inherits Rectangle {
+    in property <string> text: "";
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    in property <length> font-size: 11.5px;
+    in property <length> h-padding: 7px;
+    in property <length> fixed-width: 0px;
+    callback clicked();
+
+    height: 26px;
+    width: root.fixed-width > 0px ? root.fixed-width : self.preferred-width;
+    preferred-width: label.preferred-width + root.h-padding * 2;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: !root.enabled ? #CBD5E1 : (root.primary ? #1D4ED8 : (touch.pressed ? #64748B : #94A3B8));
+    background: !root.enabled ? #F1F5F9 : (root.primary ? (touch.pressed ? #1E40AF : #2563EB) : (touch.pressed ? #E2E8F0 : #FFFFFF));
+    opacity: root.enabled ? 1.0 : 0.65;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+
+    label := Text {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.primary ? 700 : 600;
+        color: !root.enabled ? #64748B : (root.primary ? #FFFFFF : #0F172A);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component ColorTagButton inherits Rectangle {
+    in property <string> text: "";
+    in property <color> tag-color: #2563EB;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 24px;
+    horizontal-stretch: 1;
+    border-radius: 4px;
+    border-width: root.selected ? 1.5px : 1px;
+    border-color: root.selected ? root.tag-color : #94A3B8;
+    background: root.selected ? #EFF6FF : #FFFFFF;
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 3px;
+
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4px;
+            background: root.tag-color;
+        }
+        Text {
+            text: root.text;
+            font-size: 10px;
+            font-weight: root.selected ? 700 : 500;
+            color: #0F172A;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+component CompactSearchBox inherits Rectangle {
+    in-out property <string> text: "";
+    in property <string> placeholder: "搜索日程或任务…";
+    in property <bool> is-password: false;
+    in property <length> font-size: 11.5px;
+    callback edited(string);
+
+    height: 28px;
+    background: #FFFFFF;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: inner-edit.has-focus ? #2563EB : #94A3B8;
+
+    Text {
+        visible: !inner-edit.has-focus;
+        x: 7px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 14px;
+        text: root.text != "" ? (root.is-password ? "••••••••" : root.text) : root.placeholder;
+        font-size: root.font-size;
+        color: root.text != "" ? #0F172A : #64748B;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    inner-edit := LineEdit {
+        opacity: self.has-focus ? 1.0 : 0.01;
+        x: 4px;
+        y: 2px;
+        width: parent.width - 8px;
+        height: parent.height - 4px;
+        font-size: root.font-size;
+        input-type: root.is-password ? InputType.password : InputType.text;
+        placeholder-text: root.placeholder;
+        text <=> root.text;
+        edited(txt) => {
+            root.edited(txt);
+        }
+    }
+}
+
+component VisibleNoteBox inherits Rectangle {
+    in-out property <string> text: "";
+    in property <string> placeholder: "输入备注…";
+    in property <length> font-size: 10.5px;
+
+    height: 44px;
+    background: #F8FAFC;
+    border-width: 1px;
+    border-color: note-edit.has-focus ? #2563EB : #94A3B8;
+    border-radius: 4px;
+
+    Text {
+        visible: !note-edit.has-focus;
+        x: 6px;
+        y: 4px;
+        width: parent.width - 12px;
+        height: parent.height - 8px;
+        text: root.text != "" ? root.text : root.placeholder;
+        font-size: root.font-size;
+        color: root.text != "" ? #0F172A : #64748B;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+
+    note-edit := TextEdit {
+        opacity: self.has-focus ? 1.0 : 0.01;
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        font-size: root.font-size;
+        wrap: word-wrap;
+        text <=> root.text;
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "RustCal - 日历与任务管理";
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    min-width: 320px;
+    min-height: 480px;
+
+    in-out property <bool> is-mobile: false;
+    property <bool> show-mobile-calendars: false;
+
+    in-out property <color> theme-fg: #0F172A;
+    in-out property <color> theme-bg: #FFFFFF;
+    in-out property <color> month-date-fg: #0F172A;
+    in-out property <bool> month-cell-transparent: false;
+    in-out property <color> month-cell-bg: #F8FAFC;
+
+    in-out property <int> active-tab: 0;
+    in-out property <int> sub-view: 0;
+    in-out property <string> selected-date-title: "2026年01月01日 周四";
+    in-out property <string> selected-date-iso: "2026-01-01";
+    in-out property <int> selected-year: 2026;
+    in-out property <string> search-query: "";
+    in-out property <string> status-message: "本地离线数据库与输入法已就绪";
+    in-out property <string> bottom-stats: "日程: 0 | 任务: 0";
+
+    in-out property <[CalendarItem]> calendars: [];
+    in-out property <[TodoSummaryItem]> top-todos: [];
+
+    in-out property <[MonthCellData]> month-cells: [];
+    in-out property <[WeekDaySection]> week-sections: [];
+    in-out property <string> day-all-day-text: "";
+    in-out property <[DayHourRow]> day-hours: [];
+    in-out property <[YearMonthCard]> year-cards: [];
+    in-out property <[YearMonthGroup]> year-groups: [];
+    in-out property <[InspectorEventItem]> day-events: [];
+    in-out property <[string]> conflict-lines: [];
+
+    in-out property <[TodoSummaryItem]> todo-list: [];
+    in-out property <int> todo-sort: 0;
+    in-out property <bool> show-completed-todos: true;
+
+    in-out property <string> db-path-text: "";
+    in-out property <string> import-dir-text: "";
+    in-out property <string> export-dir-text: "";
+    in-out property <int> sync-provider-idx: 0;
+    in-out property <string> sync-server-url: "";
+    in-out property <string> sync-username: "";
+    in-out property <string> sync-password: "";
+    in-out property <int> sync-mode-idx: 0;
+    in-out property <bool> is-syncing: false;
+    in-out property <string> sync-stage: "";
+    in-out property <bool> has-donate-qr: false;
+    in-out property <image> donate-qr-image;
+
+    in-out property <bool> show-import-modal: false;
+    in-out property <string> import-stage: "";
+    in-out property <float> import-ratio: 0.0;
+    in-out property <string> import-detail: "";
+
+    in-out property <bool> show-event-modal: false;
+    in-out property <bool> event-is-edit: false;
+    in-out property <[string]> calendar-names: [];
+    in-out property <int> ev-cal-idx: 0;
+    in-out property <int> ev-urgency-idx: 2;
+    in-out property <string> ev-summary: "";
+    in-out property <string> ev-date: "";
+    in-out property <bool> ev-all-day: false;
+    in-out property <string> ev-start-time: "09:00";
+    in-out property <string> ev-end-time: "10:00";
+    in-out property <int> ev-recurrence-idx: 0;
+    in-out property <string> ev-reminder: "15";
+    in-out property <string> ev-description: "";
+
+    in-out property <bool> show-todo-modal: false;
+    in-out property <bool> todo-is-edit: false;
+    in-out property <int> td-cal-idx: 0;
+    in-out property <string> td-title: "";
+    in-out property <int> td-priority: 3;
+    in-out property <string> td-due-date: "";
+    in-out property <bool> td-completed: false;
+    in-out property <string> td-description: "";
+
+    in-out property <bool> show-cal-modal: false;
+    in-out property <string> cal-new-name: "";
+    in-out property <string> cal-new-color: "#8B5CF6";
+    in-out property <int> cal-new-acc-idx: 0;
+    in-out property <string> cal-new-sync-url: "";
+
+    callback tab-changed(int);
+    callback sub-view-changed(int);
+    callback shift-date(int);
+    callback jump-today();
+    callback select-date-iso(string);
+    callback jump-to-month(int);
+    callback jump-to-day-view(string);
+    callback search-changed(string);
+
+    callback toggle-calendar-visible(string, bool);
+    callback delete-calendar(string);
+    callback open-new-calendar-modal();
+    callback save-new-calendar();
+
+    callback open-new-event-modal();
+    callback open-edit-event-modal(string);
+    callback save-event-modal();
+    callback delete-event(string);
+    callback skip-event-once(string);
+
+    callback open-new-todo-modal();
+    callback open-edit-todo-modal(string);
+    callback save-todo-modal();
+    callback toggle-todo-completed(string, bool);
+    callback delete-todo(string);
+    callback todo-filter-changed();
+
+    callback export-ics();
+    callback import-ics();
+    callback export-json();
+    callback import-json();
+    callback save-sync-fields();
+    callback test-sync-connection();
+    callback start-sync-now();
+    callback clear-sync-config();
+
+    background: #FFFFFF;
+
+    VerticalLayout {
+        padding-top: root.is-mobile ? 24px : 0px;
+        padding-bottom: root.is-mobile ? 28px : 0px;
+        spacing: 0px;
+
+        // 顶部导航栏
+        Rectangle {
+            background: #F8FAFC;
+            border-width: 1px;
+            border-color: #CBD5E1;
+
+            VerticalLayout {
+                padding: root.is-mobile ? 6px : 10px;
+                spacing: 5px;
+
+                if !root.is-mobile: HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "RustCal";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: #0F172A;
+                        vertical-alignment: center;
+                    }
+
+                    CompactButton {
+                        text: "日历视图";
+                        primary: root.active-tab == 0;
+                        height: 28px;
+                        clicked => {
+                            root.active-tab = 0;
+                            root.tab-changed(0);
+                        }
+                    }
+                    CompactButton {
+                        text: "任务看板";
+                        primary: root.active-tab == 1;
+                        height: 28px;
+                        clicked => {
+                            root.active-tab = 1;
+                            root.tab-changed(1);
+                        }
+                    }
+                    CompactButton {
+                        text: "同步与备份";
+                        primary: root.active-tab == 2;
+                        height: 28px;
+                        clicked => {
+                            root.active-tab = 2;
+                            root.tab-changed(2);
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    CompactSearchBox {
+                        width: 220px;
+                        height: 28px;
+                        placeholder: "搜索日程或任务…";
+                        text <=> root.search-query;
+                        edited(txt) => { root.search-changed(txt); }
+                    }
+                    if root.search-query != "": CompactButton {
+                        text: "清除";
+                        height: 28px;
+                        clicked => {
+                            root.search-query = "";
+                            root.search-changed("");
+                        }
+                    }
+                }
+
+                if root.is-mobile: VerticalLayout {
+                    spacing: 5px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 30px;
+                        Text {
+                            text: "RustCal";
+                            font-size: 14px;
+                            font-weight: 700;
+                            color: #0F172A;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        CompactButton {
+                            text: root.show-mobile-calendars ? "收起日历" : "我的日历";
+                            primary: root.show-mobile-calendars;
+                            height: 28px;
+                            font-size: 11.5px;
+                            h-padding: 9px;
+                            clicked => { root.show-mobile-calendars = !root.show-mobile-calendars; }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 5px;
+                        CompactButton {
+                            text: "日历视图";
+                            primary: root.active-tab == 0;
+                            horizontal-stretch: 1;
+                            height: 28px;
+                            font-size: 11px;
+                            clicked => { root.active-tab = 0; root.tab-changed(0); }
+                        }
+                        CompactButton {
+                            text: "任务看板";
+                            primary: root.active-tab == 1;
+                            horizontal-stretch: 1;
+                            height: 28px;
+                            font-size: 11px;
+                            clicked => { root.active-tab = 1; root.tab-changed(1); }
+                        }
+                        CompactButton {
+                            text: "同步备份";
+                            primary: root.active-tab == 2;
+                            horizontal-stretch: 1;
+                            height: 28px;
+                            font-size: 11px;
+                            clicked => { root.active-tab = 2; root.tab-changed(2); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 5px;
+                        CompactSearchBox {
+                            horizontal-stretch: 1;
+                            height: 28px;
+                            placeholder: "搜索日程或任务…";
+                            text <=> root.search-query;
+                            edited(txt) => { root.search-changed(txt); }
+                        }
+                        if root.search-query != "": CompactButton {
+                            text: "清除";
+                            height: 28px;
+                            font-size: 11px;
+                            h-padding: 7px;
+                            clicked => {
+                                root.search-query = "";
+                                root.search-changed("");
+                            }
+                        }
+                    }
+
+                    if root.show-mobile-calendars: Rectangle {
+                        background: #FFFFFF;
+                        border-width: 1px;
+                        border-color: #94A3B8;
+                        border-radius: 6px;
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                height: 28px;
+                                Text {
+                                    text: "日历列表";
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    color: #0F172A;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                CompactButton {
+                                    text: "+ 添加日历";
+                                    primary: true;
+                                    height: 26px;
+                                    font-size: 11px;
+                                    h-padding: 8px;
+                                    clicked => { root.open-new-calendar-modal(); }
+                                }
+                            }
+
+                            if root.calendars.length == 0: Text {
+                                text: "暂无日历，点击右上角“+ 添加日历”创建。";
+                                font-size: 11.5px;
+                                color: #475569;
+                            }
+
+                            for cal in root.calendars: HorizontalLayout {
+                                spacing: 6px;
+                                height: 28px;
+                                CheckBox {
+                                    checked: cal.is-visible;
+                                    toggled => { root.toggle-calendar-visible(cal.id, self.checked); }
+                                }
+                                Rectangle { width: 11px; height: 11px; border-radius: 2px; background: cal.color; }
+                                Text {
+                                    text: cal.name;
+                                    font-size: 12px;
+                                    color: #0F172A;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                if cal.can-delete: CompactButton {
+                                    text: "删除";
+                                    fixed-width: 54px;
+                                    height: 24px;
+                                    font-size: 10.5px;
+                                    h-padding: 4px;
+                                    clicked => { root.delete-calendar(cal.id); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 中间主体
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            if !root.is-mobile: Rectangle {
+                width: 230px;
+                background: #F8FAFC;
+                border-width: 1px;
+                border-color: #CBD5E1;
+
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        Text {
+                            text: "我的日历";
+                            font-size: 15px;
+                            font-weight: 700;
+                            color: #0F172A;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        CompactButton {
+                            text: "+";
+                            height: 26px;
+                            clicked => { root.open-new-calendar-modal(); }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #CBD5E1; }
+
+                    for cal in root.calendars: HorizontalLayout {
+                        spacing: 6px;
+                        height: 28px;
+
+                        CheckBox {
+                            checked: cal.is-visible;
+                            toggled => { root.toggle-calendar-visible(cal.id, self.checked); }
+                        }
+                        Rectangle { width: 12px; height: 12px; border-radius: 2px; background: cal.color; }
+                        Text {
+                            text: cal.name;
+                            color: #0F172A;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        if cal.can-delete: CompactButton {
+                            text: "删除";
+                            fixed-width: 54px;
+                            height: 24px;
+                            font-size: 11px;
+                            h-padding: 4px;
+                            clicked => { root.delete-calendar(cal.id); }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #CBD5E1; }
+
+                    Text {
+                        text: "紧急待办速览";
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: #0F172A;
+                    }
+
+                    if root.top-todos.length == 0: Text {
+                        text: "所有任务均已完成";
+                        color: #475569;
+                        font-size: 12.5px;
+                    }
+
+                    for td in root.top-todos: Text {
+                        text: "[P" + td.priority + "] " + td.title;
+                        color: #0F172A;
+                        font-size: 12.5px;
+                        overflow: elide;
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: #FFFFFF;
+
+                // Tab 0: 日历视图
+                if root.active-tab == 0: VerticalLayout {
+                    padding: root.is-mobile ? 6px : 10px;
+                    spacing: 5px;
+
+                    if !root.is-mobile: HorizontalLayout {
+                        spacing: 6px;
+                        CompactButton { text: "< 上一周期"; height: 28px; clicked => { root.shift-date(-1); } }
+                        CompactButton { text: "今天"; height: 28px; clicked => { root.jump-today(); } }
+                        CompactButton { text: "下一周期 >"; height: 28px; clicked => { root.shift-date(1); } }
+                        Text {
+                            text: root.selected-date-title;
+                            font-size: 14px;
+                            font-weight: 700;
+                            color: #0F172A;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        CompactButton { text: "月视图"; fixed-width: 56px; primary: root.sub-view == 0; height: 28px; clicked => { root.sub-view = 0; root.sub-view-changed(0); } }
+                        CompactButton { text: "周视图"; fixed-width: 56px; primary: root.sub-view == 1; height: 28px; clicked => { root.sub-view = 1; root.sub-view-changed(1); } }
+                        CompactButton { text: "日视图"; fixed-width: 56px; primary: root.sub-view == 2; height: 28px; clicked => { root.sub-view = 2; root.sub-view-changed(2); } }
+                        CompactButton { text: "年视图"; fixed-width: 56px; primary: root.sub-view == 3; height: 28px; clicked => { root.sub-view = 3; root.sub-view-changed(3); } }
+                        CompactButton { text: "+ 新建日程"; primary: true; height: 28px; clicked => { root.open-new-event-modal(); } }
+                    }
+
+                    if root.is-mobile: VerticalLayout {
+                        spacing: 5px;
+
+                        HorizontalLayout {
+                            spacing: 4px;
+                            CompactButton { text: "上一期"; horizontal-stretch: 1; height: 26px; font-size: 11px; h-padding: 6px; clicked => { root.shift-date(-1); } }
+                            CompactButton { text: "今天"; height: 26px; font-size: 11px; h-padding: 8px; clicked => { root.jump-today(); } }
+                            CompactButton { text: "下一期"; horizontal-stretch: 1; height: 26px; font-size: 11px; h-padding: 6px; clicked => { root.shift-date(1); } }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 5px;
+                            Text {
+                                text: root.selected-date-title;
+                                font-size: 12.5px;
+                                font-weight: 700;
+                                color: #0F172A;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            CompactButton { text: "+ 新建"; primary: true; height: 26px; font-size: 11px; h-padding: 7px; clicked => { root.open-new-event-modal(); } }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+                            CompactButton { text: "月视图"; fixed-width: 56px; primary: root.sub-view == 0; horizontal-stretch: 1; height: 26px; font-size: 10.5px; h-padding: 4px; clicked => { root.sub-view = 0; root.sub-view-changed(0); } }
+                            CompactButton { text: "周视图"; fixed-width: 56px; primary: root.sub-view == 1; horizontal-stretch: 1; height: 26px; font-size: 10.5px; h-padding: 4px; clicked => { root.sub-view = 1; root.sub-view-changed(1); } }
+                            CompactButton { text: "日视图"; fixed-width: 56px; primary: root.sub-view == 2; horizontal-stretch: 1; height: 26px; font-size: 10.5px; h-padding: 4px; clicked => { root.sub-view = 2; root.sub-view-changed(2); } }
+                            CompactButton { text: "年视图"; fixed-width: 56px; primary: root.sub-view == 3; horizontal-stretch: 1; height: 26px; font-size: 10.5px; h-padding: 4px; clicked => { root.sub-view = 3; root.sub-view-changed(3); } }
+                        }
+                    }
+
+                    // 桌面左右分栏
+                    if !root.is-mobile: HorizontalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+
+                        Rectangle {
+                            horizontal-stretch: 56;
+                            border-width: 1px;
+                            border-color: #CBD5E1;
+                            border-radius: 6px;
+                            background: #FFFFFF;
+
+                            if root.sub-view == 0: VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "图例："; font-size: 11px; color: #0F172A; vertical-alignment: center; }
+                                    Rectangle { width: 12px; height: 3px; border-radius: 1.5px; background: #DC2626; }
+                                    Text { text: "重要紧急"; font-size: 10.5px; color: #0F172A; }
+                                    Rectangle { width: 12px; height: 3px; border-radius: 1.5px; background: #7C3AED; }
+                                    Text { text: "重要不紧急"; font-size: 10.5px; color: #0F172A; }
+                                    Rectangle { width: 12px; height: 3px; border-radius: 1.5px; background: #2563EB; }
+                                    Text { text: "一般不紧急"; font-size: 10.5px; color: #0F172A; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 2px;
+                                    height: 20px;
+                                    for w in ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]: Text {
+                                        text: w;
+                                        font-size: 10.5px;
+                                        font-weight: 700;
+                                        color: #0F172A;
+                                        horizontal-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    vertical-stretch: 1;
+                                    spacing: 2px;
+                                    for row_idx in [0, 1, 2, 3, 4, 5]: HorizontalLayout {
+                                        vertical-stretch: 1;
+                                        spacing: 2px;
+                                        for col_idx in [0, 1, 2, 3, 4, 5, 6]: Rectangle {
+                                            property <MonthCellData> cell: root.month-cells[row_idx * 7 + col_idx];
+                                            horizontal-stretch: 1;
+                                            border-radius: 4px;
+                                            background: cell.is-selected ? #EFF6FF : #F8FAFC;
+                                            border-width: cell.is-selected ? 1.8px : (cell.is-today ? 1.4px : 0.6px);
+                                            border-color: cell.is-selected ? #2563EB : (cell.is-today ? #DC2626 : #CBD5E1);
+
+                                            TouchArea { clicked => { root.select-date-iso(cell.date-iso); } }
+
+                                            VerticalLayout {
+                                                padding: 2px;
+                                                spacing: 1px;
+                                                Text {
+                                                    text: cell.day-text;
+                                                    font-size: 12px;
+                                                    font-weight: (cell.has-events || cell.is-today) ? 700 : 400;
+                                                    color: #0F172A;
+                                                    opacity: cell.is-current-month ? 1.0 : 0.45;
+                                                    horizontal-alignment: center;
+                                                }
+                                                if cell.bar-count >= 1: Rectangle { height: 3px; border-radius: 1.5px; background: cell.bar0; }
+                                                if cell.bar-count >= 2: Rectangle { height: 3px; border-radius: 1.5px; background: cell.bar1; }
+                                                if cell.bar-count >= 3: Rectangle { height: 3px; border-radius: 1.5px; background: cell.bar2; }
+                                                if cell.bar-count >= 4: Rectangle { height: 3px; border-radius: 1.5px; background: cell.bar3; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 44;
+                            border-width: 1px;
+                            border-color: #CBD5E1;
+                            border-radius: 6px;
+                            background: #FFFFFF;
+
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+
+                                Text {
+                                    text: root.selected-date-iso + " 日程详情";
+                                    font-size: 13.5px;
+                                    font-weight: 700;
+                                    color: #0F172A;
+                                    height: 18px;
+                                }
+
+                                if root.day-events.length == 0: Text {
+                                    text: "当日暂无预约日程";
+                                    color: #475569;
+                                    height: 18px;
+                                }
+
+                                for ev in root.day-events: Rectangle {
+                                    background: #F8FAFC;
+                                    border-width: 1px;
+                                    border-color: #CBD5E1;
+                                    border-radius: 5px;
+                                    VerticalLayout {
+                                        padding: 5px;
+                                        spacing: 2px;
+                                        HorizontalLayout {
+                                            spacing: 5px;
+                                            height: 18px;
+                                            Rectangle { width: 8px; height: 8px; y: 5px; border-radius: 4px; background: ev.urgency-color; }
+                                            Text { text: ev.summary; font-size: 13px; font-weight: 700; color: #0F172A; horizontal-stretch: 1; overflow: elide; }
+                                        }
+                                        Text { text: "时间: " + ev.time-desc; color: #334155; font-size: 11px; height: 15px; }
+                                        if ev.description != "": Text { text: ev.description; color: #0F172A; font-size: 11px; height: 15px; overflow: elide; }
+                                        HorizontalLayout {
+                                            padding-top: 1px;
+                                            spacing: 5px;
+                                            height: 24px;
+                                            CompactButton { text: "编辑"; fixed-width: 54px; height: 24px; font-size: 11px; h-padding: 4px; clicked => { root.open-edit-event-modal(ev.id); } }
+                                            CompactButton { text: "删除"; fixed-width: 54px; height: 24px; font-size: 11px; h-padding: 4px; clicked => { root.delete-event(ev.id); } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+                                    }
+                                }
+
+                                Rectangle { vertical-stretch: 1; }
+                            }
+                        }
+                    }
+
+                    // 手机端单层滚动布局
+                    if root.is-mobile: ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 5px;
+
+                            if root.sub-view == 0: Rectangle {
+                                height: 210px;
+                                border-width: 1px;
+                                border-color: #CBD5E1;
+                                border-radius: 6px;
+                                background: #FFFFFF;
+
+                                VerticalLayout {
+                                    padding: 5px;
+                                    spacing: 2px;
+
+                                    HorizontalLayout {
+                                        spacing: 2px;
+                                        height: 16px;
+                                        for w in ["一", "二", "三", "四", "五", "六", "日"]: Text {
+                                            text: w;
+                                            font-size: 10.5px;
+                                            font-weight: 700;
+                                            color: #0F172A;
+                                            horizontal-alignment: center;
+                                            horizontal-stretch: 1;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        vertical-stretch: 1;
+                                        spacing: 2px;
+                                        for row_idx in [0, 1, 2, 3, 4, 5]: HorizontalLayout {
+                                            vertical-stretch: 1;
+                                            spacing: 2px;
+                                            for col_idx in [0, 1, 2, 3, 4, 5, 6]: Rectangle {
+                                                property <MonthCellData> cell: root.month-cells[row_idx * 7 + col_idx];
+                                                horizontal-stretch: 1;
+                                                border-radius: 3px;
+                                                background: cell.is-selected ? #DBEAFE : #F8FAFC;
+                                                border-width: cell.is-selected ? 1.5px : (cell.is-today ? 1.2px : 0.5px);
+                                                border-color: cell.is-selected ? #2563EB : (cell.is-today ? #DC2626 : #CBD5E1);
+
+                                                TouchArea { clicked => { root.select-date-iso(cell.date-iso); } }
+
+                                                VerticalLayout {
+                                                    padding: 1px;
+                                                    spacing: 1px;
+                                                    Text {
+                                                        text: cell.day-text;
+                                                        font-size: 10.5px;
+                                                        font-weight: (cell.has-events || cell.is-today) ? 700 : 400;
+                                                        color: #0F172A;
+                                                        opacity: cell.is-current-month ? 1.0 : 0.45;
+                                                        horizontal-alignment: center;
+                                                    }
+                                                    if cell.bar-count >= 1: Rectangle { height: 2px; background: cell.bar0; }
+                                                    if cell.bar-count >= 2: Rectangle { height: 2px; background: cell.bar1; }
+                                                    if cell.bar-count >= 3: Rectangle { height: 2px; background: cell.bar2; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.sub-view == 1: Rectangle {
+                                border-width: 1px;
+                                border-color: #CBD5E1;
+                                border-radius: 6px;
+                                background: #FFFFFF;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    spacing: 5px;
+                                    for sec in root.week-sections: VerticalLayout {
+                                        spacing: 2px;
+                                        CompactButton {
+                                            text: sec.header;
+                                            primary: sec.is-selected;
+                                            height: 26px;
+                                            font-size: 11px;
+                                            h-padding: 7px;
+                                            clicked => { root.select-date-iso(sec.date-iso); }
+                                        }
+                                        Text { text: sec.items-text; font-size: 11.5px; color: #0F172A; wrap: word-wrap; }
+                                    }
+                                }
+                            }
+
+                            if root.sub-view == 2: Rectangle {
+                                border-width: 1px;
+                                border-color: #CBD5E1;
+                                border-radius: 6px;
+                                background: #FFFFFF;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    spacing: 3px;
+                                    for hr in root.day-hours: HorizontalLayout {
+                                        spacing: 6px;
+                                        height: 20px;
+                                        Text { text: hr.hour-label; width: 44px; font-size: 11px; color: #475569; }
+                                        Text { text: hr.events-text; font-size: 11px; color: #0F172A; font-weight: hr.has-events ? 700 : 400; horizontal-stretch: 1; wrap: word-wrap; }
+                                    }
+                                }
+                            }
+
+                            // 年视图：月份按钮与“X项日程”放在同一行右侧
+                            if root.sub-view == 3: Rectangle {
+                                border-width: 1px;
+                                border-color: #CBD5E1;
+                                border-radius: 6px;
+                                background: #FFFFFF;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    spacing: 5px;
+                                    for yrow in [0, 1, 2, 3]: HorizontalLayout {
+                                        spacing: 5px;
+                                        for ycol in [0, 1, 2]: Rectangle {
+                                            property <YearMonthCard> card: root.year-cards[yrow * 3 + ycol];
+                                            border-width: 1px;
+                                            border-color: #CBD5E1;
+                                            border-radius: 4px;
+                                            height: 34px;
+                                            horizontal-stretch: 1;
+                                            background: #F8FAFC;
+                                            HorizontalLayout {
+                                                padding-left: 4px;
+                                                padding-right: 4px;
+                                                spacing: 4px;
+                                                CompactButton {
+                                                    text: card.title;
+                                                    primary: card.is-selected;
+                                                    height: 24px;
+                                                    font-size: 10.5px;
+                                                    h-padding: 5px;
+                                                    clicked => { root.jump-to-month(card.month-num); }
+                                                }
+                                                Text {
+                                                    text: card.count-text;
+                                                    font-size: 10px;
+                                                    color: #334155;
+                                                    vertical-alignment: center;
+                                                    horizontal-stretch: 1;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 当日日程详情卡片
+                            Rectangle {
+                                border-width: 1px;
+                                border-color: #CBD5E1;
+                                border-radius: 6px;
+                                background: #FFFFFF;
+                                VerticalLayout {
+                                    padding: 5px;
+                                    spacing: 3px;
+
+                                    Text {
+                                        text: root.selected-date-iso + " 日程详情";
+                                        font-size: 12.5px;
+                                        font-weight: 700;
+                                        color: #0F172A;
+                                        height: 17px;
+                                    }
+
+                                    if root.day-events.length == 0: Text {
+                                        text: "当日暂无预约日程，点击上方“+ 新建”添加。";
+                                        color: #475569;
+                                        font-size: 11.5px;
+                                        height: 18px;
+                                    }
+
+                                    for ev in root.day-events: Rectangle {
+                                        background: #F8FAFC;
+                                        border-width: 1px;
+                                        border-color: #CBD5E1;
+                                        border-radius: 5px;
+                                        VerticalLayout {
+                                            padding: 5px;
+                                            spacing: 2px;
+                                            HorizontalLayout {
+                                                spacing: 5px;
+                                                height: 17px;
+                                                Rectangle { width: 8px; height: 8px; y: 4px; border-radius: 4px; background: ev.urgency-color; }
+                                                Text { text: ev.summary; font-size: 12px; font-weight: 700; color: #0F172A; horizontal-stretch: 1; overflow: elide; }
+                                            }
+                                            Text { text: "时间: " + ev.time-desc; color: #334155; font-size: 11px; height: 15px; }
+                                            if ev.description != "": Text { text: ev.description; color: #0F172A; font-size: 11px; height: 15px; overflow: elide; }
+                                            HorizontalLayout {
+                                                padding-top: 1px;
+                                                spacing: 5px;
+                                                height: 24px;
+                                                CompactButton { text: "编辑"; fixed-width: 54px; height: 24px; font-size: 10.5px; h-padding: 4px; clicked => { root.open-edit-event-modal(ev.id); } }
+                                                if ev.has-recurrence: CompactButton { text: "跳过本日"; height: 24px; font-size: 10.5px; h-padding: 6px; clicked => { root.skip-event-once(ev.id); } }
+                                                CompactButton { text: "删除"; fixed-width: 54px; height: 24px; font-size: 10.5px; h-padding: 4px; clicked => { root.delete-event(ev.id); } }
+                                                Rectangle { horizontal-stretch: 1; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Tab 1: 任务看板
+                if root.active-tab == 1: VerticalLayout {
+                    padding: root.is-mobile ? 6px : 10px;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 22px;
+                        Text {
+                            text: "任务与待办管理";
+                            font-size: 14px;
+                            font-weight: 700;
+                            color: #0F172A;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        CompactButton {
+                            text: "+ 新建任务";
+                            primary: true;
+                            height: 24px;
+                            font-size: 11px;
+                            h-padding: 8px;
+                            clicked => { root.open-new-todo-modal(); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        height: 24px;
+                        CompactButton {
+                            text: "按优先级";
+                            primary: root.todo-sort == 0;
+                            horizontal-stretch: 1;
+                            height: 24px;
+                            font-size: 10.5px;
+                            h-padding: 4px;
+                            clicked => {
+                                root.todo-sort = 0;
+                                root.todo-filter-changed();
+                            }
+                        }
+                        CompactButton {
+                            text: "按截止日期";
+                            primary: root.todo-sort == 1;
+                            horizontal-stretch: 1;
+                            height: 24px;
+                            font-size: 10.5px;
+                            h-padding: 4px;
+                            clicked => {
+                                root.todo-sort = 1;
+                                root.todo-filter-changed();
+                            }
+                        }
+                        CompactButton {
+                            text: "按日历分类";
+                            primary: root.todo-sort == 2;
+                            horizontal-stretch: 1;
+                            height: 24px;
+                            font-size: 10.5px;
+                            h-padding: 4px;
+                            clicked => {
+                                root.todo-sort = 2;
+                                root.todo-filter-changed();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        height: 24px;
+                        Rectangle {
+                            height: 24px;
+                            TouchArea {
+                                clicked => {
+                                    root.show-completed-todos = !root.show-completed-todos;
+                                    root.todo-filter-changed();
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 5px;
+                                Rectangle {
+                                    width: 14px;
+                                    height: 14px;
+                                    y: 5px;
+                                    border-radius: 3px;
+                                    border-width: 1px;
+                                    border-color: root.show-completed-todos ? #2563EB : #94A3B8;
+                                    background: root.show-completed-todos ? #2563EB : #FFFFFF;
+                                    if root.show-completed-todos: Text {
+                                        x: 2px;
+                                        y: -1px;
+                                        text: "✓";
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        color: #FFFFFF;
+                                    }
+                                }
+                                Text {
+                                    text: "显示已完成任务";
+                                    font-size: 11px;
+                                    color: #0F172A;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 4px;
+
+                            if root.todo-list.length == 0: Text {
+                                text: "当前筛选条件下暂无任务。";
+                                color: #475569;
+                                height: 18px;
+                            }
+
+                            for td in root.todo-list: Rectangle {
+                                background: #F8FAFC;
+                                border-width: 1px;
+                                border-color: #CBD5E1;
+                                border-radius: 5px;
+                                VerticalLayout {
+                                    padding: 5px;
+                                    spacing: 2px;
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        height: 18px;
+                                        Rectangle {
+                                            width: 14px;
+                                            height: 14px;
+                                            y: 2px;
+                                            border-radius: 3px;
+                                            border-width: 1px;
+                                            border-color: td.completed ? #2563EB : #94A3B8;
+                                            background: td.completed ? #2563EB : #FFFFFF;
+                                            TouchArea {
+                                                clicked => { root.toggle-todo-completed(td.id, !td.completed); }
+                                            }
+                                            if td.completed: Text {
+                                                x: 2px;
+                                                y: -1px;
+                                                text: "✓";
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                color: #FFFFFF;
+                                            }
+                                        }
+                                        Text {
+                                            text: "[P" + td.priority + "]";
+                                            font-weight: 700;
+                                            font-size: 11px;
+                                            color: td.priority <= 2 ? #DC2626 : (td.priority <= 5 ? #D97706 : #475569);
+                                            vertical-alignment: center;
+                                        }
+                                        Rectangle { width: 10px; height: 10px; y: 4px; border-radius: 5px; background: td.cal-color; }
+                                        Text {
+                                            text: td.title;
+                                            font-size: 12px;
+                                            font-weight: td.completed ? 400 : 700;
+                                            color: td.completed ? #64748B : #0F172A;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    if td.due-text != "": Text {
+                                        text: td.due-text;
+                                        font-size: 11px;
+                                        color: td.is-overdue ? #DC2626 : #2563EB;
+                                        height: 15px;
+                                    }
+
+                                    if td.description != "": Text {
+                                        text: td.description;
+                                        font-size: 11px;
+                                        color: #334155;
+                                        height: 15px;
+                                        overflow: elide;
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-top: 1px;
+                                        spacing: 5px;
+                                        height: 24px;
+                                        CompactButton { text: "编辑"; fixed-width: 54px; height: 24px; font-size: 10.5px; h-padding: 4px; clicked => { root.open-edit-todo-modal(td.id); } }
+                                        CompactButton { text: "删除"; fixed-width: 54px; height: 24px; font-size: 10.5px; h-padding: 4px; clicked => { root.delete-todo(td.id); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+
+                            Rectangle { vertical-stretch: 1; }
+                        }
+                    }
+                }
+
+                // Tab 2: 同步与备份（密码默认不保存）
+                if root.active-tab == 2: ScrollView {
+                    VerticalLayout {
+                        padding: 5px;
+                        padding-bottom: root.is-mobile ? 28px : 8px;
+                        spacing: 3px;
+
+                        Text {
+                            text: "导入 / 导出与备份";
+                            font-size: 12.5px;
+                            font-weight: 700;
+                            color: #0F172A;
+                            height: 16px;
+                        }
+
+                        GridLayout {
+                            spacing: 3px;
+
+                            Row {
+                                Text {
+                                    text: "库:";
+                                    color: #475569;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    height: 15px;
+                                }
+                                Text {
+                                    text: root.db-path-text;
+                                    color: #334155;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    height: 15px;
+                                }
+                            }
+
+                            Row {
+                                Text {
+                                    text: "入/出:";
+                                    color: #475569;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    height: 15px;
+                                }
+                                Text {
+                                    text: root.import-dir-text + " | " + root.export-dir-text;
+                                    font-size: 10px;
+                                    color: #475569;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    height: 15px;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+                            height: 24px;
+                            CompactButton { text: "导入 ICS"; enabled: !root.show-import-modal; height: 24px; font-size: 10.5px; h-padding: 6px; clicked => { root.import-ics(); } }
+                            CompactButton { text: "导出 ICS"; height: 24px; font-size: 10.5px; h-padding: 6px; clicked => { root.export-ics(); } }
+                            CompactButton { text: "导出 JSON"; height: 24px; font-size: 10.5px; h-padding: 6px; clicked => { root.export-json(); } }
+                            CompactButton { text: "恢复 JSON"; enabled: !root.show-import-modal; height: 24px; font-size: 10.5px; h-padding: 6px; clicked => { root.import-json(); } }
+                        }
+
+                        Rectangle { height: 1px; background: #CBD5E1; }
+
+                        Text {
+                            text: "云端同步（CalDAV / WebDAV）";
+                            font-size: 12.5px;
+                            font-weight: 700;
+                            color: #0F172A;
+                            height: 16px;
+                        }
+
+                        GridLayout {
+                            spacing: 3px;
+
+                            Row {
+                                Text {
+                                    text: "服务器 URL";
+                                    color: #334155;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    height: 24px;
+                                }
+                                CompactSearchBox {
+                                    height: 24px;
+                                    horizontal-stretch: 1;
+                                    font-size: 10.5px;
+                                    placeholder: "https://...";
+                                    text <=> root.sync-server-url;
+                                    edited => { root.save-sync-fields(); }
+                                }
+                            }
+
+                            Row {
+                                Text {
+                                    text: "账号";
+                                    color: #334155;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    height: 24px;
+                                }
+                                CompactSearchBox {
+                                    height: 24px;
+                                    horizontal-stretch: 1;
+                                    font-size: 10.5px;
+                                    placeholder: "输入账号";
+                                    text <=> root.sync-username;
+                                    edited => { root.save-sync-fields(); }
+                                }
+                            }
+
+                            Row {
+                                Text {
+                                    text: "密码 / Token";
+                                    color: #334155;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    height: 24px;
+                                }
+                                CompactSearchBox {
+                                    height: 24px;
+                                    horizontal-stretch: 1;
+                                    font-size: 10.5px;
+                                    is-password: true;
+                                    placeholder: "本次输入（默认不保存）";
+                                    text <=> root.sync-password;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+                            height: 24px;
+                            CompactButton { text: "双向合并"; primary: root.sync-mode-idx == 0; height: 24px; font-size: 10.5px; h-padding: 6px; clicked => { root.sync-mode-idx = 0; } }
+                            CompactButton { text: "本机→云端"; primary: root.sync-mode-idx == 1; height: 24px; font-size: 10.5px; h-padding: 6px; clicked => { root.sync-mode-idx = 1; } }
+                            CompactButton { text: "云端→本机"; primary: root.sync-mode-idx == 2; height: 24px; font-size: 10.5px; h-padding: 6px; clicked => { root.sync-mode-idx = 2; } }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+                            height: 24px;
+                            CompactButton { text: "测试连接"; enabled: !root.is-syncing && !root.show-import-modal; height: 24px; font-size: 10.5px; h-padding: 7px; clicked => { root.test-sync-connection(); } }
+                            CompactButton { text: "立即同步"; primary: true; enabled: !root.is-syncing && !root.show-import-modal; height: 24px; font-size: 10.5px; h-padding: 7px; clicked => { root.start-sync-now(); } }
+                            CompactButton { text: "清空配置"; height: 24px; font-size: 10.5px; h-padding: 7px; clicked => { root.clear-sync-config(); } }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 底部状态栏
+        Rectangle {
+            height: 38px;
+            background: #F1F5F9;
+            border-width: 1px;
+            border-color: #CBD5E1;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 2px;
+                padding-bottom: 2px;
+                spacing: 6px;
+
+                Text {
+                    text: root.status-message;
+                    font-size: 10.5px;
+                    color: #0F172A;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.bottom-stats;
+                    font-size: 10.5px;
+                    color: #475569;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // 模态弹窗 1：新建/编辑日程（归属日历与全天日程均显式渲染）
+    if root.show-event-modal: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000088;
+
+        TouchArea { }
+
+        Rectangle {
+            width: root.is-mobile ? root.width - 14px : 520px;
+            height: root.is-mobile ? 430px : 460px;
+            x: (parent.width - self.width) / 2;
+            y: root.is-mobile ? 28px : (parent.height - self.height) / 2;
+            background: #FFFFFF;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #94A3B8;
+
+            VerticalLayout {
+                padding: 7px;
+                spacing: 3px;
+
+                Text {
+                    text: root.event-is-edit ? "编辑日程" : "新建日程";
+                    font-size: 13.5px;
+                    font-weight: 700;
+                    color: #0F172A;
+                    height: 18px;
+                }
+
+                GridLayout {
+                    spacing: 3px;
+
+                    Row {
+                        Text {
+                            text: "归属日历";
+                            color: #0F172A;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                            height: 24px;
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            height: 24px;
+                            Text {
+                                text: root.calendar-names.length > 0 && root.ev-cal-idx >= 0 && root.ev-cal-idx < root.calendar-names.length ? root.calendar-names[root.ev-cal-idx] : "默认日历";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: #0F172A;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            ComboBox {
+                                height: 24px;
+                                horizontal-stretch: 1;
+                                model: root.calendar-names;
+                                current-index <=> root.ev-cal-idx;
+                            }
+                        }
+                    }
+
+                    Row {
+                        Text {
+                            text: "日程标题";
+                            color: #0F172A;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                            height: 24px;
+                        }
+                        CompactSearchBox {
+                            height: 24px;
+                            horizontal-stretch: 1;
+                            font-size: 11px;
+                            placeholder: "输入日程标题";
+                            text <=> root.ev-summary;
+                        }
+                    }
+
+                    Row {
+                        Text {
+                            text: "日期";
+                            color: #0F172A;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                            height: 24px;
+                        }
+                        CompactSearchBox {
+                            height: 24px;
+                            horizontal-stretch: 1;
+                            font-size: 11px;
+                            placeholder: "YYYY-MM-DD";
+                            text <=> root.ev-date;
+                        }
+                    }
+
+                    if !root.ev-all-day: Row {
+                        Text {
+                            text: "开始时间";
+                            color: #0F172A;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                            height: 24px;
+                        }
+                        CompactSearchBox {
+                            height: 24px;
+                            horizontal-stretch: 1;
+                            font-size: 11px;
+                            placeholder: "HH:MM";
+                            text <=> root.ev-start-time;
+                        }
+                    }
+
+                    if !root.ev-all-day: Row {
+                        Text {
+                            text: "结束时间";
+                            color: #0F172A;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                            height: 24px;
+                        }
+                        CompactSearchBox {
+                            height: 24px;
+                            horizontal-stretch: 1;
+                            font-size: 11px;
+                            placeholder: "HH:MM";
+                            text <=> root.ev-end-time;
+                        }
+                    }
+
+                    Row {
+                        Text {
+                            text: "提前提醒";
+                            color: #0F172A;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                            height: 24px;
+                        }
+                        CompactSearchBox {
+                            height: 24px;
+                            horizontal-stretch: 1;
+                            font-size: 11px;
+                            placeholder: "分钟（如 15）";
+                            text <=> root.ev-reminder;
+                        }
+                    }
+                }
+
+                // 全天日程（显式框与文字渲染）
+                Rectangle {
+                    height: 24px;
+                    TouchArea {
+                        clicked => { root.ev-all-day = !root.ev-all-day; }
+                    }
+                    HorizontalLayout {
+                        spacing: 5px;
+                        Rectangle {
+                            width: 14px;
+                            height: 14px;
+                            y: 5px;
+                            border-radius: 3px;
+                            border-width: 1px;
+                            border-color: root.ev-all-day ? #2563EB : #94A3B8;
+                            background: root.ev-all-day ? #2563EB : #FFFFFF;
+                            if root.ev-all-day: Text {
+                                x: 2px;
+                                y: -1px;
+                                text: "✓";
+                                font-size: 10px;
+                                font-weight: 700;
+                                color: #FFFFFF;
+                            }
+                        }
+                        Text {
+                            text: "全天日程";
+                            font-size: 11px;
+                            color: #0F172A;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Text {
+                    text: "色标 / 紧急度:";
+                    color: #0F172A;
+                    font-size: 10.5px;
+                    height: 15px;
+                }
+                HorizontalLayout {
+                    spacing: 3px;
+                    height: 24px;
+                    ColorTagButton {
+                        text: "重要紧急";
+                        tag-color: #DC2626;
+                        selected: root.ev-urgency-idx == 0;
+                        clicked => { root.ev-urgency-idx = 0; }
+                    }
+                    ColorTagButton {
+                        text: "重要不紧急";
+                        tag-color: #7C3AED;
+                        selected: root.ev-urgency-idx == 1;
+                        clicked => { root.ev-urgency-idx = 1; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 3px;
+                    height: 24px;
+                    ColorTagButton {
+                        text: "一般不紧急";
+                        tag-color: #2563EB;
+                        selected: root.ev-urgency-idx == 2;
+                        clicked => { root.ev-urgency-idx = 2; }
+                    }
+                    ColorTagButton {
+                        text: "不重要不紧急";
+                        tag-color: #64748B;
+                        selected: root.ev-urgency-idx == 3;
+                        clicked => { root.ev-urgency-idx = 3; }
+                    }
+                }
+
+                Text {
+                    text: "重复周期:";
+                    color: #0F172A;
+                    font-size: 10.5px;
+                    height: 15px;
+                }
+                HorizontalLayout {
+                    spacing: 3px;
+                    height: 24px;
+                    CompactButton { text: "不重复"; primary: root.ev-recurrence-idx == 0; horizontal-stretch: 1; height: 24px; font-size: 10px; h-padding: 4px; clicked => { root.ev-recurrence-idx = 0; } }
+                    CompactButton { text: "每天"; primary: root.ev-recurrence-idx == 1; horizontal-stretch: 1; height: 24px; font-size: 10px; h-padding: 4px; clicked => { root.ev-recurrence-idx = 1; } }
+                    CompactButton { text: "每周"; primary: root.ev-recurrence-idx == 2; horizontal-stretch: 1; height: 24px; font-size: 10px; h-padding: 4px; clicked => { root.ev-recurrence-idx = 2; } }
+                    CompactButton { text: "每月"; primary: root.ev-recurrence-idx == 3; horizontal-stretch: 1; height: 24px; font-size: 10px; h-padding: 4px; clicked => { root.ev-recurrence-idx = 3; } }
+                    CompactButton { text: "每年"; primary: root.ev-recurrence-idx == 4; horizontal-stretch: 1; height: 24px; font-size: 10px; h-padding: 4px; clicked => { root.ev-recurrence-idx = 4; } }
+                }
+
+                Text {
+                    text: "备注:";
+                    color: #0F172A;
+                    font-size: 10.5px;
+                    height: 15px;
+                }
+                VisibleNoteBox {
+                    height: 44px;
+                    font-size: 10.5px;
+                    placeholder: "输入备注…";
+                    text <=> root.ev-description;
+                }
+
+                HorizontalLayout {
+                    padding-top: 2px;
+                    spacing: 8px;
+                    height: 28px;
+                    CompactButton {
+                        text: "保存";
+                        primary: true;
+                        height: 28px;
+                        font-size: 11.5px;
+                        h-padding: 14px;
+                        clicked => { root.save-event-modal(); }
+                    }
+                    CompactButton {
+                        text: "取消";
+                        height: 28px;
+                        font-size: 11.5px;
+                        h-padding: 14px;
+                        clicked => { root.show-event-modal = false; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+
+    // 模态弹窗 2：新建/编辑任务
+    if root.show-todo-modal: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000088;
+
+        TouchArea { }
+
+        Rectangle {
+            width: root.is-mobile ? root.width - 14px : 500px;
+            height: root.is-mobile ? 340px : 380px;
+            x: (parent.width - self.width) / 2;
+            y: root.is-mobile ? 32px : (parent.height - self.height) / 2;
+            background: #FFFFFF;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #94A3B8;
+
+            VerticalLayout {
+                padding: 7px;
+                spacing: 3px;
+
+                Text {
+                    text: root.todo-is-edit ? "编辑任务" : "新建任务";
+                    font-size: 13.5px;
+                    font-weight: 700;
+                    color: #0F172A;
+                    height: 18px;
+                }
+
+                GridLayout {
+                    spacing: 3px;
+
+                    Row {
+                        Text {
+                            text: "归属日历";
+                            color: #0F172A;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                            height: 24px;
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            height: 24px;
+                            Text {
+                                text: root.calendar-names.length > 0 && root.td-cal-idx >= 0 && root.td-cal-idx < root.calendar-names.length ? root.calendar-names[root.td-cal-idx] : "默认日历";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: #0F172A;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            ComboBox {
+                                height: 24px;
+                                horizontal-stretch: 1;
+                                model: root.calendar-names;
+                                current-index <=> root.td-cal-idx;
+                            }
+                        }
+                    }
+
+                    Row {
+                        Text {
+                            text: "任务标题";
+                            color: #0F172A;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                            height: 24px;
+                        }
+                        CompactSearchBox {
+                            height: 24px;
+                            horizontal-stretch: 1;
+                            font-size: 11px;
+                            placeholder: "输入任务标题";
+                            text <=> root.td-title;
+                        }
+                    }
+
+                    Row {
+                        Text {
+                            text: "截止日期";
+                            color: #0F172A;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                            height: 24px;
+                        }
+                        CompactSearchBox {
+                            height: 24px;
+                            horizontal-stretch: 1;
+                            font-size: 11px;
+                            placeholder: "YYYY-MM-DD（可留空）";
+                            text <=> root.td-due-date;
+                        }
+                    }
+                }
+
+                Text {
+                    text: "优先级 (P1 最高 - P9 最低):";
+                    color: #0F172A;
+                    font-size: 10.5px;
+                    height: 15px;
+                }
+                HorizontalLayout {
+                    spacing: 2px;
+                    height: 24px;
+                    for p in [1, 2, 3, 4, 5, 6, 7, 8, 9]: CompactButton {
+                        text: "P" + p;
+                        primary: root.td-priority == p;
+                        horizontal-stretch: 1;
+                        height: 24px;
+                        font-size: 10px;
+                        h-padding: 2px;
+                        clicked => { root.td-priority = p; }
+                    }
+                }
+
+                Rectangle {
+                    height: 24px;
+                    TouchArea {
+                        clicked => { root.td-completed = !root.td-completed; }
+                    }
+                    HorizontalLayout {
+                        spacing: 5px;
+                        Rectangle {
+                            width: 14px;
+                            height: 14px;
+                            y: 5px;
+                            border-radius: 3px;
+                            border-width: 1px;
+                            border-color: root.td-completed ? #2563EB : #94A3B8;
+                            background: root.td-completed ? #2563EB : #FFFFFF;
+                            if root.td-completed: Text {
+                                x: 2px;
+                                y: -1px;
+                                text: "✓";
+                                font-size: 10px;
+                                font-weight: 700;
+                                color: #FFFFFF;
+                            }
+                        }
+                        Text {
+                            text: "已完成";
+                            font-size: 11px;
+                            color: #0F172A;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Text {
+                    text: "任务备注:";
+                    color: #0F172A;
+                    font-size: 10.5px;
+                    height: 15px;
+                }
+                VisibleNoteBox {
+                    height: 44px;
+                    font-size: 10.5px;
+                    placeholder: "输入任务备注…";
+                    text <=> root.td-description;
+                }
+
+                HorizontalLayout {
+                    padding-top: 2px;
+                    spacing: 8px;
+                    height: 28px;
+                    CompactButton {
+                        text: "保存";
+                        primary: true;
+                        height: 28px;
+                        font-size: 11.5px;
+                        h-padding: 14px;
+                        clicked => { root.save-todo-modal(); }
+                    }
+                    CompactButton {
+                        text: "取消";
+                        height: 28px;
+                        font-size: 11.5px;
+                        h-padding: 14px;
+                        clicked => { root.show-todo-modal = false; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+
+    // 模态弹窗 3：新建日历
+    if root.show-cal-modal: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000088;
+
+        TouchArea { }
+
+        Rectangle {
+            width: root.is-mobile ? root.width - 20px : 480px;
+            height: root.is-mobile ? 180px : 210px;
+            x: (parent.width - self.width) / 2;
+            y: root.is-mobile ? 48px : (parent.height - self.height) / 2;
+            background: #FFFFFF;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #94A3B8;
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+
+                Text { text: "添加独立日历"; font-size: 13.5px; font-weight: 700; color: #0F172A; height: 18px; }
+
+                GridLayout {
+                    spacing: 4px;
+                    Row {
+                        Text { text: "日历名称"; color: #0F172A; font-size: 10.5px; vertical-alignment: center; height: 26px; }
+                        CompactSearchBox {
+                            height: 26px;
+                            horizontal-stretch: 1;
+                            font-size: 11px;
+                            placeholder: "输入日历名称";
+                            text <=> root.cal-new-name;
+                        }
+                    }
+                    Row {
+                        Text { text: "颜色 Hex"; color: #0F172A; font-size: 10.5px; vertical-alignment: center; height: 26px; }
+                        CompactSearchBox {
+                            height: 26px;
+                            horizontal-stretch: 1;
+                            font-size: 11px;
+                            placeholder: "#8B5CF6";
+                            text <=> root.cal-new-color;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-top: 2px;
+                    spacing: 8px;
+                    height: 28px;
+                    CompactButton { text: "创建"; primary: true; height: 28px; font-size: 11.5px; h-padding: 14px; clicked => { root.save-new-calendar(); } }
+                    CompactButton { text: "取消"; height: 28px; font-size: 11.5px; h-padding: 14px; clicked => { root.show-cal-modal = false; } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+}
