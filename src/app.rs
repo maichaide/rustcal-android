@@ -407,6 +407,8 @@ impl RustCalController {
         );
         window.set_selected_date_iso(sel.format("%Y-%m-%d").to_string().into());
         window.set_selected_year(sel.year());
+        window.set_selected_month(sel.month() as i32);
+        window.set_selected_month_title(format!("{}年{:02}月日程", sel.year(), sel.month()).into());
         window.set_search_query(st.search_query.clone().into());
         window.set_status_message(st.status_message.clone().into());
         window.set_bottom_stats(
@@ -801,8 +803,8 @@ impl RustCalController {
                 if let Ok(mut st) = state.lock() {
                     let yr = st.selected_date.year();
                     if let Some(d) = NaiveDate::from_ymd_opt(yr, (m as u32).clamp(1, 12), 1) {
+                        // 年视图中选择月份只切换该月详情，不离开年视图。
                         st.selected_date = d;
-                        st.sub_view = CalendarSubView::Month;
                     }
                 }
                 if let Some(w) = win.upgrade() {

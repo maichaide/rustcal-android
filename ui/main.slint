@@ -271,6 +271,8 @@ export component MainWindow inherits Window {
     in-out property <string> selected-date-title: "2026年01月01日 周四";
     in-out property <string> selected-date-iso: "2026-01-01";
     in-out property <int> selected-year: 2026;
+    in-out property <int> selected-month: 1;
+    in-out property <string> selected-month-title: "2026年01月日程";
     in-out property <string> search-query: "";
     in-out property <string> status-message: "本地离线数据库与输入法已就绪";
     in-out property <string> bottom-stats: "日程: 0 | 任务: 0";
@@ -1024,55 +1026,111 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            // 当日日程详情卡片
-                            Rectangle {
+                            // 月视图：保持原有按选中日期显示日程的逻辑
+                            if root.sub-view == 0: Rectangle {
+                                                            border-width: 1px;
+                                                            border-color: #CBD5E1;
+                                                            border-radius: 6px;
+                                                            background: #FFFFFF;
+                                                            VerticalLayout {
+                                                                padding: 5px;
+                                                                spacing: 3px;
+                            
+                                                                Text {
+                                                                    text: root.selected-date-iso + " 日程详情";
+                                                                    font-size: 12.5px;
+                                                                    font-weight: 700;
+                                                                    color: #0F172A;
+                                                                    height: 17px;
+                                                                }
+                            
+                                                                if root.day-events.length == 0: Text {
+                                                                    text: "当日暂无预约日程，点击上方“+ 新建”添加。";
+                                                                    color: #475569;
+                                                                    font-size: 11.5px;
+                                                                    height: 18px;
+                                                                }
+                            
+                                                                for ev in root.day-events: Rectangle {
+                                                                    background: #F8FAFC;
+                                                                    border-width: 1px;
+                                                                    border-color: #CBD5E1;
+                                                                    border-radius: 5px;
+                                                                    VerticalLayout {
+                                                                        padding: 5px;
+                                                                        spacing: 2px;
+                                                                        HorizontalLayout {
+                                                                            spacing: 5px;
+                                                                            height: 17px;
+                                                                            Rectangle { width: 8px; height: 8px; y: 4px; border-radius: 4px; background: ev.urgency-color; }
+                                                                            Text { text: ev.summary; font-size: 12px; font-weight: 700; color: #0F172A; horizontal-stretch: 1; overflow: elide; }
+                                                                        }
+                                                                        Text { text: "时间: " + ev.time-desc; color: #334155; font-size: 11px; height: 15px; }
+                                                                        if ev.description != "": Text { text: ev.description; color: #0F172A; font-size: 11px; height: 15px; overflow: elide; }
+                                                                        HorizontalLayout {
+                                                                            padding-top: 1px;
+                                                                            spacing: 5px;
+                                                                            height: 24px;
+                                                                            CompactButton { text: "编辑"; fixed-width: 54px; height: 24px; font-size: 10.5px; h-padding: 4px; clicked => { root.open-edit-event-modal(ev.id); } }
+                                                                            if ev.has-recurrence: CompactButton { text: "跳过本日"; height: 24px; font-size: 10.5px; h-padding: 6px; clicked => { root.skip-event-once(ev.id); } }
+                                                                            CompactButton { text: "删除"; fixed-width: 54px; height: 24px; font-size: 10.5px; h-padding: 4px; clicked => { root.delete-event(ev.id); } }
+                                                                            Rectangle { horizontal-stretch: 1; }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+
+                            // 年视图：只在年视图显示所选月份的日程详情
+                            if root.sub-view == 3: Rectangle {
                                 border-width: 1px;
                                 border-color: #CBD5E1;
                                 border-radius: 6px;
                                 background: #FFFFFF;
                                 VerticalLayout {
-                                    padding: 5px;
-                                    spacing: 3px;
-
+                                    padding: 6px;
+                                    spacing: 5px;
                                     Text {
-                                        text: root.selected-date-iso + " 日程详情";
+                                        text: root.selected-month-title + " " + root.year-groups[root.selected-month - 1].count-label;
                                         font-size: 12.5px;
                                         font-weight: 700;
                                         color: #0F172A;
-                                        height: 17px;
-                                    }
-
-                                    if root.day-events.length == 0: Text {
-                                        text: "当日暂无预约日程，点击上方“+ 新建”添加。";
-                                        color: #475569;
-                                        font-size: 11.5px;
                                         height: 18px;
                                     }
-
-                                    for ev in root.day-events: Rectangle {
+                                    if root.search-query != "": Text {
+                                        text: "搜索条件：" + root.search-query;
+                                        color: #64748B;
+                                        font-size: 10.5px;
+                                        height: 16px;
+                                    }
+                                    if root.year-groups[root.selected-month - 1].items.length == 0: Text {
+                                        text: root.search-query == "" ? "本月暂无日程。" : "本月没有符合搜索条件的日程。";
+                                        color: #64748B;
+                                        font-size: 11.5px;
+                                        height: 20px;
+                                    }
+                                    for item in root.year-groups[root.selected-month - 1].items: Rectangle {
                                         background: #F8FAFC;
                                         border-width: 1px;
-                                        border-color: #CBD5E1;
+                                        border-color: #E2E8F0;
                                         border-radius: 5px;
-                                        VerticalLayout {
+                                        HorizontalLayout {
                                             padding: 5px;
-                                            spacing: 2px;
-                                            HorizontalLayout {
-                                                spacing: 5px;
-                                                height: 17px;
-                                                Rectangle { width: 8px; height: 8px; y: 4px; border-radius: 4px; background: ev.urgency-color; }
-                                                Text { text: ev.summary; font-size: 12px; font-weight: 700; color: #0F172A; horizontal-stretch: 1; overflow: elide; }
+                                            spacing: 7px;
+                                            Rectangle { width: 4px; height: 28px; border-radius: 2px; background: item.urgency-color; }
+                                            VerticalLayout {
+                                                spacing: 2px;
+                                                horizontal-stretch: 1;
+                                                Text { text: item.date-label + "  " + item.time-label; color: #64748B; font-size: 10.5px; height: 14px; }
+                                                Text { text: item.summary; color: #0F172A; font-size: 12px; font-weight: 700; wrap: word-wrap; }
                                             }
-                                            Text { text: "时间: " + ev.time-desc; color: #334155; font-size: 11px; height: 15px; }
-                                            if ev.description != "": Text { text: ev.description; color: #0F172A; font-size: 11px; height: 15px; overflow: elide; }
-                                            HorizontalLayout {
-                                                padding-top: 1px;
-                                                spacing: 5px;
+                                            CompactButton {
+                                                text: "编辑";
+                                                fixed-width: 48px;
                                                 height: 24px;
-                                                CompactButton { text: "编辑"; fixed-width: 54px; height: 24px; font-size: 10.5px; h-padding: 4px; clicked => { root.open-edit-event-modal(ev.id); } }
-                                                if ev.has-recurrence: CompactButton { text: "跳过本日"; height: 24px; font-size: 10.5px; h-padding: 6px; clicked => { root.skip-event-once(ev.id); } }
-                                                CompactButton { text: "删除"; fixed-width: 54px; height: 24px; font-size: 10.5px; h-padding: 4px; clicked => { root.delete-event(ev.id); } }
-                                                Rectangle { horizontal-stretch: 1; }
+                                                font-size: 10.5px;
+                                                h-padding: 4px;
+                                                clicked => { root.open-edit-event-modal(item.event-id); }
                                             }
                                         }
                                     }
