@@ -40,6 +40,7 @@ log = "0.4"
 package = "com.rustcal.calendar"
 apk_name = "RustCal"
 build_targets = ["aarch64-linux-android"]
+resources = "android-res"
 
 [package.metadata.android.sdk]
 min_sdk_version = 23
@@ -47,6 +48,7 @@ target_sdk_version = 35
 
 [package.metadata.android.application]
 label = "RustCal"
+icon = "@mipmap/rustcal_ico"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
