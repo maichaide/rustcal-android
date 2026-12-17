@@ -126,6 +126,9 @@ pub struct Event {
     pub is_all_day: bool,
     pub recurrence: Recurrence,
     pub exception_dates: Vec<NaiveDate>,
+    /// 重复系列最后一次允许发生的日期；None 表示不设结束日期。
+    #[serde(default)]
+    pub recurrence_until: Option<NaiveDate>,
     pub reminder_minutes: Option<i64>,
     #[serde(default = "default_urgency")]
     pub urgency: EventUrgency,
@@ -136,22 +139,47 @@ fn default_urgency() -> EventUrgency {
 }
 
 impl Event {
-    pub fn occurs_on(&self, date: NaiveDate) -> bool {
-        if self.exception_dates.contains(&date) {
-            return false;
-        }
+    /// 返回覆盖显示日期的重复实例开始日期（普通跨天日程则返回自身开始日期）。
+    pub fn occurrence_start_on(&self, date: NaiveDate) -> Option<NaiveDate> {
         let start_date = self.start_time.date();
         let end_date = self.end_time.date();
-        if date < start_date {
-            return false;
+        if date < start_date { return None; }
+        let duration_days = (end_date - start_date).num_days().max(0);
+        for offset in 0..=duration_days {
+            let occurrence_start = date - chrono::Duration::days(offset);
+            if occurrence_start < start_date
+                || self.recurrence_until.map(|until| occurrence_start > until).unwrap_or(false)
+                || self.exception_dates.contains(&occurrence_start)
+            { continue; }
+            let matches = match self.recurrence {
+                Recurrence::None => occurrence_start == start_date,
+                Recurrence::Daily => true,
+                Recurrence::Weekly => occurrence_start.weekday() == start_date.weekday(),
+                Recurrence::Monthly => occurrence_start.day() == start_date.day(),
+                Recurrence::Yearly => occurrence_start.month() == start_date.month() && occurrence_start.day() == start_date.day(),
+            };
+            if matches { return Some(occurrence_start); }
         }
+        None
+    }
+
+    /// 判断某日是否为重复实例的起始日，用于月视图绘制跨格连续色条。
+    pub fn is_occurrence_start(&self, date: NaiveDate) -> bool {
+        if date < self.start_time.date()
+            || self.recurrence_until.map(|until| date > until).unwrap_or(false)
+            || self.exception_dates.contains(&date)
+        { return false; }
         match self.recurrence {
-            Recurrence::None => date >= start_date && date <= end_date,
+            Recurrence::None => date == self.start_time.date(),
             Recurrence::Daily => true,
-            Recurrence::Weekly => date.weekday() == start_date.weekday(),
-            Recurrence::Monthly => date.day() == start_date.day(),
-            Recurrence::Yearly => date.month() == start_date.month() && date.day() == start_date.day(),
+            Recurrence::Weekly => date.weekday() == self.start_time.date().weekday(),
+            Recurrence::Monthly => date.day() == self.start_time.date().day(),
+            Recurrence::Yearly => date.month() == self.start_time.date().month() && date.day() == self.start_time.date().day(),
         }
+    }
+
+    pub fn occurs_on(&self, date: NaiveDate) -> bool {
+        self.occurrence_start_on(date).is_some()
     }
 
     pub fn conflicts_with(&self, other: &Event, date: NaiveDate) -> bool {
@@ -208,4 +236,47 @@ pub struct BackupBundle {
     pub calendars: Vec<Calendar>,
     pub events: Vec<Event>,
     pub todos: Vec<Todo>,
+}
+
+
+#[cfg(test)]
+mod recurrence_tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    fn sample(recurrence: Recurrence) -> Event {
+        let start = NaiveDate::from_ymd_opt(2026, 12, 13).unwrap().and_hms_opt(9, 0, 0).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap().and_hms_opt(18, 0, 0).unwrap();
+        Event {
+            id: "test".into(), calendar_id: "cal".into(), summary: "跨天测试".into(),
+            description: String::new(), start_time: start, end_time: end, is_all_day: false,
+            recurrence, exception_dates: vec![], recurrence_until: None,
+            reminder_minutes: None, urgency: EventUrgency::NormalNotUrgent,
+        }
+    }
+
+    #[test]
+    fn ordinary_multiday_event_is_visible_on_each_inclusive_day() {
+        let event = sample(Recurrence::None);
+        for day in 13..=15 {
+            assert!(event.occurs_on(NaiveDate::from_ymd_opt(2026, 12, day).unwrap()));
+        }
+        assert!(!event.occurs_on(NaiveDate::from_ymd_opt(2026, 12, 16).unwrap()));
+    }
+
+    #[test]
+    fn weekly_multiday_event_repeats_as_a_complete_span() {
+        let event = sample(Recurrence::Weekly);
+        assert!(event.occurs_on(NaiveDate::from_ymd_opt(2026, 12, 20).unwrap()));
+        assert!(event.occurs_on(NaiveDate::from_ymd_opt(2026, 12, 22).unwrap()));
+        assert!(!event.occurs_on(NaiveDate::from_ymd_opt(2026, 12, 23).unwrap()));
+    }
+
+    #[test]
+    fn recurrence_until_limits_instance_start_dates() {
+        let mut event = sample(Recurrence::Daily);
+        event.recurrence_until = Some(NaiveDate::from_ymd_opt(2026, 12, 15).unwrap());
+        assert!(event.occurs_on(NaiveDate::from_ymd_opt(2026, 12, 17).unwrap()));
+        assert!(!event.occurs_on(NaiveDate::from_ymd_opt(2026, 12, 18).unwrap()));
+    }
 }

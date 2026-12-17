@@ -152,7 +152,17 @@ pub fn export_to_ics(events: &[Event], todos: &[Todo]) -> String {
             ));
         }
         if ev.recurrence != Recurrence::None {
-            out.push_str(&format!("RRULE:FREQ={}\r\n", ev.recurrence.as_str()));
+            // 导出系列截止日期，避免截断系列在远端重新无限重复。
+            if let Some(until) = ev.recurrence_until {
+                let until_value = if ev.is_all_day {
+                    until.format("%Y%m%d").to_string()
+                } else {
+                    until.format("%Y%m%dT235959Z").to_string()
+                };
+                out.push_str(&format!("RRULE:FREQ={};UNTIL={}\r\n", ev.recurrence.as_str(), until_value));
+            } else {
+                out.push_str(&format!("RRULE:FREQ={}\r\n", ev.recurrence.as_str()));
+            }
         }
         for ex in &ev.exception_dates {
             out.push_str(&format!("EXDATE;VALUE=DATE:{}\r\n", ex.format("%Y%m%d")));
@@ -214,6 +224,7 @@ where
     let mut is_all_day = false;
     let mut recurrence = Recurrence::None;
     let mut exception_dates = Vec::new();
+    let mut recurrence_until: Option<NaiveDate> = None;
     let mut urgency = EventUrgency::NormalNotUrgent;
     let mut priority: u8 = 3;
     let mut completed = false;
@@ -235,6 +246,7 @@ where
             is_all_day = false;
             recurrence = Recurrence::None;
             exception_dates.clear();
+            recurrence_until = None;
             urgency = EventUrgency::NormalNotUrgent;
             continue;
         } else if line == "BEGIN:VALARM" && mode == Block::Event {
@@ -260,6 +272,7 @@ where
                 is_all_day,
                 recurrence,
                 exception_dates: exception_dates.clone(),
+                recurrence_until,
                 reminder_minutes: None, // 彻底取消导入时的默认提前提醒
                 urgency,
             });
@@ -335,11 +348,16 @@ where
                             if let Some(freq) = part.trim().strip_prefix("FREQ=") {
                                 // 仅保留显式合法的每周/每月/每年重复，过滤掉异常的每日重复
                                 recurrence = match freq {
+                                    "DAILY" => Recurrence::Daily,
                                     "WEEKLY" => Recurrence::Weekly,
                                     "MONTHLY" => Recurrence::Monthly,
                                     "YEARLY" => Recurrence::Yearly,
                                     _ => Recurrence::None,
                                 };
+                            }
+                            if let Some(until) = part.trim().strip_prefix("UNTIL=") {
+                                let date_part = until.get(0..8).unwrap_or("");
+                                recurrence_until = NaiveDate::parse_from_str(date_part, "%Y%m%d").ok();
                             }
                         }
                     }

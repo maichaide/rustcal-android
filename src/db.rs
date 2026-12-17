@@ -63,6 +63,7 @@ impl Database {
                 exception_dates TEXT NOT NULL DEFAULT '',
                 reminder_minutes INTEGER,
                 urgency TEXT NOT NULL DEFAULT 'NORMAL_NOT_URGENT',
+                recurrence_until TEXT,
                 FOREIGN KEY (calendar_id) REFERENCES calendars(id) ON DELETE CASCADE
             );
 
@@ -95,11 +96,32 @@ impl Database {
             ",
         )?;
 
-        let _ = self.conn.execute(
-            "ALTER TABLE events ADD COLUMN urgency TEXT NOT NULL DEFAULT 'NORMAL_NOT_URGENT'",
-            [],
-        );
+        // Upgrade legacy databases without rebuilding tables or touching user data.
+        // Unlike the previous best-effort ALTER calls, unexpected migration errors
+        // are surfaced so the app cannot silently continue with a partial schema.
+        self.ensure_column("events", "urgency", "TEXT NOT NULL DEFAULT 'NORMAL_NOT_URGENT'")?;
+        self.ensure_column("events", "recurrence_until", "TEXT")?;
 
+        Ok(())
+    }
+
+    fn ensure_column(&self, table: &str, column: &str, definition: &str) -> Result<()> {
+        // table/column/definition are internal constants at every call site.
+        let mut stmt = self.conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        let mut found = false;
+        for row in rows {
+            if row? == column {
+                found = true;
+                break;
+            }
+        }
+        drop(stmt);
+        if !found {
+            self.conn.execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN {column} {definition}"
+            ))?;
+        }
         Ok(())
     }
 
@@ -138,6 +160,7 @@ impl Database {
                 is_all_day: false,
                 recurrence: Recurrence::None,
                 exception_dates: vec![],
+                recurrence_until: None,
                 reminder_minutes: Some(15),
                 urgency: EventUrgency::ImportantUrgent,
             })?;
@@ -152,6 +175,7 @@ impl Database {
                 is_all_day: false,
                 recurrence: Recurrence::None,
                 exception_dates: vec![],
+                recurrence_until: None,
                 reminder_minutes: Some(30),
                 urgency: EventUrgency::ImportantNotUrgent,
             })?;
@@ -246,7 +270,7 @@ impl Database {
     pub fn list_events(&self) -> Result<Vec<Event>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, calendar_id, summary, description, start_time, end_time,
-                    is_all_day, recurrence, exception_dates, reminder_minutes, urgency
+                    is_all_day, recurrence, exception_dates, reminder_minutes, urgency, recurrence_until
              FROM events ORDER BY start_time ASC",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -255,6 +279,8 @@ impl Database {
             let rec_str: String = row.get(7)?;
             let exc_str: String = row.get(8)?;
             let urg_str: String = row.get::<_, Option<String>>(10)?.unwrap_or_default();
+            let until_str: Option<String> = row.get(11)?;
+            let recurrence_until = until_str.and_then(|v| NaiveDate::parse_from_str(&v, "%Y-%m-%d").ok());
 
             let start_time = NaiveDateTime::parse_from_str(&start_str, "%Y-%m-%d %H:%M:%S")
                 .unwrap_or_else(|_| chrono::Local::now().naive_local());
@@ -277,6 +303,7 @@ impl Database {
                 is_all_day: row.get::<_, i64>(6)? != 0,
                 recurrence: Recurrence::from_str(&rec_str),
                 exception_dates,
+                recurrence_until,
                 reminder_minutes: row.get(9)?,
                 urgency: EventUrgency::from_str(&urg_str),
             })
@@ -298,8 +325,8 @@ impl Database {
 
         self.conn.execute(
             "INSERT INTO events (id, calendar_id, summary, description, start_time, end_time,
-                                 is_all_day, recurrence, exception_dates, reminder_minutes, urgency)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                                 is_all_day, recurrence, exception_dates, reminder_minutes, urgency, recurrence_until)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
                calendar_id=excluded.calendar_id,
                summary=excluded.summary,
@@ -310,7 +337,8 @@ impl Database {
                recurrence=excluded.recurrence,
                exception_dates=excluded.exception_dates,
                reminder_minutes=excluded.reminder_minutes,
-               urgency=excluded.urgency",
+               urgency=excluded.urgency,
+               recurrence_until=excluded.recurrence_until",
             params![
                 ev.id,
                 ev.calendar_id,
@@ -323,6 +351,7 @@ impl Database {
                 exc_str,
                 ev.reminder_minutes,
                 ev.urgency.as_str(),
+                ev.recurrence_until.map(|d| d.format("%Y-%m-%d").to_string()),
             ],
         )?;
         self.conn.execute("DELETE FROM caldav_tombstones WHERE item_key = ?1", params![format!("E:{}", ev.id)])?;
@@ -376,8 +405,8 @@ impl Database {
         if !events.is_empty() {
             let mut stmt = tx.prepare(
                 "INSERT INTO events (id, calendar_id, summary, description, start_time, end_time,
-                                     is_all_day, recurrence, exception_dates, reminder_minutes, urgency)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                                     is_all_day, recurrence, exception_dates, reminder_minutes, urgency, recurrence_until)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(id) DO UPDATE SET
                    calendar_id=excluded.calendar_id,
                    summary=excluded.summary,
@@ -388,7 +417,8 @@ impl Database {
                    recurrence=excluded.recurrence,
                    exception_dates=excluded.exception_dates,
                    reminder_minutes=excluded.reminder_minutes,
-                   urgency=excluded.urgency",
+                   urgency=excluded.urgency,
+                   recurrence_until=excluded.recurrence_until",
             )?;
             for ev in events {
                 let exc_str = ev
@@ -410,6 +440,7 @@ impl Database {
                     exc_str,
                     ev.reminder_minutes,
                     ev.urgency.as_str(),
+                    ev.recurrence_until.map(|d| d.format("%Y-%m-%d").to_string()),
                 ])?;
                 tx.execute("DELETE FROM caldav_tombstones WHERE item_key=?1", params![format!("E:{}", ev.id)])?;
                 done += 1;
@@ -452,6 +483,15 @@ impl Database {
 
         tx.commit()?;
         on_progress(total, total);
+        Ok(())
+    }
+
+    /// 将重复系列截断到指定日期（包含该日期）。
+    pub fn truncate_event_series(&self, id: &str, until: NaiveDate) -> Result<()> {
+        self.conn.execute(
+            "UPDATE events SET recurrence_until=?1 WHERE id=?2",
+            params![until.format("%Y-%m-%d").to_string(), id],
+        )?;
         Ok(())
     }
 
@@ -557,5 +597,57 @@ impl Database {
     pub fn clear_caldav_tombstone(&self, item_key: &str) -> Result<()> {
         self.conn.execute("DELETE FROM caldav_tombstones WHERE item_key=?1", params![item_key])?;
         Ok(())
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::Database;
+    use rusqlite::Connection;
+
+    #[test]
+    fn fresh_schema_contains_recurrence_until_and_urgency() {
+        let db = Database { conn: Connection::open_in_memory().unwrap() };
+        db.init_schema().unwrap();
+        let columns = event_columns(&db.conn);
+        assert!(columns.iter().any(|name| name == "urgency"));
+        assert!(columns.iter().any(|name| name == "recurrence_until"));
+    }
+
+    #[test]
+    fn legacy_schema_migrates_without_losing_existing_events() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE calendars (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, account_type TEXT NOT NULL, is_visible INTEGER NOT NULL DEFAULT 1, sync_url TEXT);
+             CREATE TABLE events (
+                 id TEXT PRIMARY KEY, calendar_id TEXT NOT NULL, summary TEXT NOT NULL,
+                 description TEXT NOT NULL DEFAULT '', start_time TEXT NOT NULL,
+                 end_time TEXT NOT NULL, is_all_day INTEGER NOT NULL DEFAULT 0,
+                 recurrence TEXT NOT NULL DEFAULT 'NONE', exception_dates TEXT NOT NULL DEFAULT '',
+                 reminder_minutes INTEGER
+             );
+             INSERT INTO events (id, calendar_id, summary, start_time, end_time)
+             VALUES ('keep-me', 'cal-1', '已有中文日程', '2026-12-17 09:00:00', '2026-12-17 10:00:00');"
+        ).unwrap();
+        let db = Database { conn };
+        db.init_schema().unwrap();
+        let columns = event_columns(&db.conn);
+        assert!(columns.iter().any(|name| name == "urgency"));
+        assert!(columns.iter().any(|name| name == "recurrence_until"));
+        let summary: String = db.conn.query_row(
+            "SELECT summary FROM events WHERE id='keep-me'", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(summary, "已有中文日程");
+        // Re-running initialization must be idempotent.
+        db.init_schema().unwrap();
+        let columns_after_second_run = event_columns(&db.conn);
+        assert_eq!(columns, columns_after_second_run);
+    }
+
+    fn event_columns(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn.prepare("PRAGMA table_info(events)").unwrap();
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1)).unwrap();
+        rows.map(|column| column.unwrap()).collect()
     }
 }

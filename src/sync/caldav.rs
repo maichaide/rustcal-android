@@ -39,6 +39,7 @@ impl SyncEngine {
     }
 
     /// 1. 标准 CalDAV 自动发现：探测并获取用户的 Calendar Home 集合或具体日历 URL
+#[allow(dead_code)]
     pub fn discover_calendars(cfg: &SyncAccountConfig) -> Result<Vec<String>> {
         let base_url = cfg.server_url.trim().trim_end_matches('/');
         let agent = Self::build_agent();
@@ -163,12 +164,6 @@ impl SyncEngine {
         }
     }
 
-    pub fn sync_all(
-        cfg: &SyncAccountConfig, db: &mut Database, calendars: &[Calendar],
-        local_events: &[Event], local_todos: &[Todo],
-    ) -> Result<String> {
-        Self::sync_with_mode(cfg, db, calendars, local_events, local_todos, SyncMode::Merge)
-    }
 
     pub fn sync_with_mode(
         cfg: &SyncAccountConfig, db: &mut Database, calendars: &[Calendar],
@@ -215,7 +210,7 @@ impl SyncEngine {
             if events.len() + todos.len() != 1 {
                 bail!("资源 {} 包含 {} 个 VEVENT/VTODO；当前本地模型不能无损改写多组件资源，已中止以防丢失重复日程或其他组件", href, events.len() + todos.len());
             }
-            let href = resolve_href(target, &xml_unescape(&href));
+            let href = resolve_href(target, &href);
             for mut v in events {
                 if let Some(local) = local_events.iter().find(|x| x.id == v.id) { v.calendar_id = local.calendar_id.clone(); }
                 remote.insert(format!("E:{}",v.id), Remote { item: Item::Event(v), href: href.clone(), etag: etag.clone() });
@@ -511,7 +506,7 @@ fn fetch_resource_at_url(
     };
     Ok(Some((item, etag)))
 }
-fn delete_remote(cfg:&SyncAccountConfig,a:&ureq::Agent,r:&Remote)->Result<()> {let e=r.etag.as_ref().ok_or_else(||anyhow::anyhow!("服务器未返回 ETag，拒绝无条件删除资源 {}",r.href))?;let  q=SyncEngine::apply_auth(a.request("DELETE",&r.href),cfg).set("If-Match",e); match q.call(){Ok(x) if (200..300).contains(&x.status())||x.status()==404=>Ok(()),Err(ureq::Error::Status(404,_))=>Ok(()),Err(ureq::Error::Status(c,x))=>bail!("DELETE {} HTTP {} {}",r.href,c,x.status_text()),Err(ureq::Error::Transport(e))=>Err(e.into()),Ok(x)=>bail!("DELETE {} HTTP {}",r.href,x.status())}}
+fn delete_remote(cfg:&SyncAccountConfig,a:&ureq::Agent,r:&Remote)->Result<()> {let e=r.etag.as_ref().ok_or_else(||anyhow::anyhow!("服务器未返回 ETag，拒绝无条件删除资源 {}",r.href))?;let q=SyncEngine::apply_auth(a.request("DELETE",&r.href),cfg).set("If-Match",e); match q.call(){Ok(x) if (200..300).contains(&x.status())||x.status()==404=>Ok(()),Err(ureq::Error::Status(404,_))=>Ok(()),Err(ureq::Error::Status(c,x))=>bail!("DELETE {} HTTP {} {}",r.href,c,x.status_text()),Err(ureq::Error::Transport(e))=>Err(e.into()),Ok(x)=>bail!("DELETE {} HTTP {}",r.href,x.status())}}
 #[derive(Debug, Default)]
 struct DavResponse {
     href: Option<String>,
@@ -552,21 +547,40 @@ fn parse_dav_responses(xml: &str) -> Result<Vec<DavResponse>> {
             }
             Ok(XmlEvent::Text(e)) => {
                 if capture.is_some() {
-                    captured.push_str(&e.decode().context("解码 CalDAV XML 文本失败")?);
+                    captured.push_str(&e.xml10_content().context("解码 CalDAV XML 文本失败")?);
                 }
             }
             Ok(XmlEvent::CData(e)) => {
                 if capture.is_some() {
-                    captured.push_str(&e.decode().context("解码 CalDAV XML CDATA 失败")?);
+                    // CDATA 内容本身不进行实体展开；其中的 &amp; 等文本必须原样保留。
+                    captured.push_str(&e.xml10_content().context("解码 CalDAV XML CDATA 失败")?);
                 }
+            }
+            Ok(XmlEvent::GeneralRef(reference)) => {
+                // 即使引用位于当前不提取的 XML 文本中，也必须验证其合法性，不能静默忽略。
+                let resolved = resolve_xml_reference(&reference)?;
+                if capture.is_some() {
+                    captured.push_str(&resolved);
+                }
+            }
+            Ok(XmlEvent::DocType(_)) => {
+                // CalDAV 多状态响应不需要 DTD。拒绝 DTD 可避免外部实体/实体扩展攻击，
+                // 同时明确拒绝依赖自定义 DTD 实体的非预期响应，而不是静默丢失内容。
+                bail!("CalDAV XML 不应包含 DTD/DOCTYPE；为保护同步安全，已拒绝该响应");
             }
             Ok(XmlEvent::End(e)) => {
                 let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
                 if let Some(field) = capture.as_deref() {
                     if field == name {
-                        let value = quick_xml::escape::unescape(captured.trim())
-                            .context("解码 DAV XML 实体失败")?
-                            .into_owned();
+                        // quick-xml 0.41 将 XML 实体/字符引用作为 GeneralRef 独立事件返回；
+                        // 上面已逐个解析并追加。这里绝不能再次 unescape，否则会二次解码。
+                        // href/ETag 两侧的格式空白不是值的一部分；calendar-data 则是
+                        // iCalendar 原文，保留其首尾空白和换行，避免不必要地改写云端内容。
+                        let value = if field == "calendar-data" {
+                            captured.clone()
+                        } else {
+                            captured.trim().to_owned()
+                        };
                         if let Some(response) = current.as_mut() {
                             match field {
                                 "href" => response.href = Some(value),
@@ -595,7 +609,46 @@ fn parse_dav_responses(xml: &str) -> Result<Vec<DavResponse>> {
     }
     Ok(responses)
 }
-fn xml_unescape(s:&str)->String{s.replace("&#13;","\r").replace("&#10;","\n").replace("&#xD;","\r").replace("&#xA;","\n").replace("&lt;","<").replace("&gt;",">").replace("&quot;", "\"").replace("&apos;","'").replace("&amp;","&")}
+/// 解析 quick-xml 0.41 的 GeneralRef 事件。
+///
+/// quick-xml 不会把 `&amp;`、`&#13;` 等引用并入相邻 Text 事件，而是单独产生
+/// `Event::GeneralRef`。如果忽略该事件，所有实体引用都会从结果中消失。
+/// 这里支持 XML 1.0 的五个预定义实体及十进制/十六进制字符引用；未声明的
+/// 自定义实体会明确报错。DOCTYPE 在 parse_dav_responses 中被拒绝，避免 DTD/XXE。
+fn resolve_xml_reference(reference: &quick_xml::events::BytesRef<'_>) -> Result<String> {
+    if let Some(ch) = reference
+        .resolve_char_ref()
+        .context("CalDAV XML 中包含无效的数字字符引用")?
+    {
+        if !is_legal_xml10_char(ch) {
+            bail!("CalDAV XML 字符引用包含 XML 1.0 不允许的字符 U+{:04X}", ch as u32);
+        }
+        return Ok(ch.to_string());
+    }
+
+    let name = reference
+        .decode()
+        .context("解码 CalDAV XML 实体名称失败")?;
+    let value = match name.as_ref() {
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "apos" => "'",
+        "quot" => "\"",
+        unknown => bail!("CalDAV XML 引用了未声明或不支持的实体 &{};", unknown),
+    };
+    Ok(value.to_owned())
+}
+
+/// XML 1.0 (Fifth Edition) [2] Char production.
+fn is_legal_xml10_char(ch: char) -> bool {
+    matches!(ch as u32,
+        0x09 | 0x0A | 0x0D |
+        0x20..=0xD7FF |
+        0xE000..=0xFFFD |
+        0x10000..=0x10FFFF
+    )
+}
 fn path_segment(s:&str)->String{let mut o=String::new();for b in s.bytes(){if b.is_ascii_alphanumeric()||b"-._~".contains(&b){o.push(b as char)}else{o.push_str(&format!("%{:02X}",b))}}o}
 
 #[cfg(test)]
@@ -624,7 +677,66 @@ mod caldav_query_tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].href.as_deref(), Some("/cal/a.ics"));
         assert_eq!(parsed[0].etag.as_deref(), Some("\"tag-1\""));
-        assert!(parsed[0].calendar_data.as_deref().unwrap().contains("BEGIN:VCALENDAR\r\n"));
+        assert_eq!(
+            parsed[0].calendar_data.as_deref(),
+            Some("BEGIN:VCALENDAR\r\nEND:VCALENDAR")
+        );
+    }
+
+    #[test]
+    fn decodes_all_xml_predefined_entities_and_numeric_references_once() {
+        let xml = r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response>
+    <d:href>/cal/a?x=1&amp;y=2</d:href>
+    <d:propstat><d:prop><c:calendar-data>A&amp;B &lt;tag&gt; &quot;quoted&quot; &apos;apostrophe&apos; &amp;lt; &#13;&#10;&#xD;&#xA; &#233; &#x1F600;</c:calendar-data></d:prop></d:propstat>
+  </d:response>
+</d:multistatus>"#;
+        let parsed = parse_dav_responses(xml).unwrap();
+        assert_eq!(parsed[0].href.as_deref(), Some("/cal/a?x=1&y=2"));
+        assert_eq!(
+            parsed[0].calendar_data.as_deref(),
+            Some("A&B <tag> \"quoted\" 'apostrophe' &lt; \r\n\r\n é 😀")
+        );
+    }
+
+    #[test]
+    fn cdata_is_not_entity_decoded() {
+        let xml = r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response><d:propstat><d:prop><c:calendar-data><![CDATA[BEGIN:VCALENDAR
+X-LITERAL:&amp; &#13;
+END:VCALENDAR]]></c:calendar-data></d:prop></d:propstat></d:response>
+</d:multistatus>"#;
+        let parsed = parse_dav_responses(xml).unwrap();
+        assert_eq!(
+            parsed[0].calendar_data.as_deref(),
+            Some("BEGIN:VCALENDAR\nX-LITERAL:&amp; &#13;\nEND:VCALENDAR")
+        );
+    }
+
+    #[test]
+    fn rejects_undeclared_entities_and_illegal_xml_characters() {
+        let unknown = r#"<multistatus xmlns="DAV:"><response><href>/cal/&custom;</href></response></multistatus>"#;
+        assert!(parse_dav_responses(unknown).is_err());
+
+        let illegal = r#"<multistatus xmlns="DAV:"><response><href>/cal/&#1;</href></response></multistatus>"#;
+        assert!(parse_dav_responses(illegal).is_err());
+
+        let invalid_number = r#"<multistatus xmlns="DAV:"><response><href>/cal/&#xZZ;</href></response></multistatus>"#;
+        assert!(parse_dav_responses(invalid_number).is_err());
+    }
+
+    #[test]
+    fn rejects_doctype_in_caldav_response() {
+        let xml = r#"<!DOCTYPE multistatus [<!ENTITY injected "unsafe">]>
+<multistatus xmlns="DAV:"><response><href>/cal/&injected;</href></response></multistatus>"#;
+        assert!(parse_dav_responses(xml).is_err());
+    }
+
+    #[test]
+    fn normalizes_literal_xml_line_endings_but_preserves_numeric_cr() {
+        let xml = "<multistatus xmlns=\"DAV:\"><response><href>/a\r\n/b&#13;c</href></response></multistatus>";
+        let parsed = parse_dav_responses(xml).unwrap();
+        assert_eq!(parsed[0].href.as_deref(), Some("/a\n/b\rc"));
     }
 
     #[test]

@@ -11,6 +11,51 @@ use uuid::Uuid;
 
 slint::include_modules!();
 
+/// 日程时间范围校验：非全天日程必须具有严格递增的开始/结束时间。
+fn is_valid_event_time_range(
+    start: chrono::NaiveDateTime,
+    end: chrono::NaiveDateTime,
+    all_day: bool,
+) -> bool {
+    if all_day {
+        end.date() >= start.date()
+    } else {
+        end > start
+    }
+}
+
+#[cfg(test)]
+mod event_time_validation_tests {
+    use super::is_valid_event_time_range;
+    use chrono::{NaiveDate, NaiveTime};
+
+    fn dt(day: u32, hour: u32, minute: u32) -> chrono::NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
+            .and_time(NaiveTime::from_hms_opt(hour, minute, 0).unwrap())
+    }
+
+    #[test]
+    fn rejects_end_time_before_start_on_same_day() {
+        assert!(!is_valid_event_time_range(dt(17, 15, 0), dt(17, 10, 0), false));
+    }
+
+    #[test]
+    fn rejects_equal_start_and_end_for_timed_event() {
+        assert!(!is_valid_event_time_range(dt(17, 10, 0), dt(17, 10, 0), false));
+    }
+
+    #[test]
+    fn accepts_valid_cross_day_event() {
+        assert!(is_valid_event_time_range(dt(17, 23, 0), dt(18, 1, 0), false));
+    }
+
+    #[test]
+    fn all_day_event_uses_date_range_only() {
+        assert!(is_valid_event_time_range(dt(17, 0, 0), dt(17, 0, 0), true));
+        assert!(!is_valid_event_time_range(dt(18, 0, 0), dt(17, 0, 0), true));
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct PersistedSyncConfig {
     provider: String,
@@ -183,6 +228,76 @@ impl AppState {
             .first()
             .map(|c| c.id.clone())
             .unwrap_or_default()
+    }
+
+    fn save_event_with_scope(&mut self, mut edited: Event, scope: i32, occurrence_date: NaiveDate) {
+        if self.is_syncing() {
+            self.status_message = "同步进行中，请稍后再修改日程".into();
+            return;
+        }
+        let existing = self.events.iter().find(|e| e.id == edited.id).cloned();
+        if let Some(mut base) = existing.filter(|e| e.recurrence != Recurrence::None) {
+            let occurrence = base.occurrence_start_on(occurrence_date).unwrap_or(occurrence_date);
+            match scope {
+                1 => {
+                    if !base.exception_dates.contains(&occurrence) {
+                        base.exception_dates.push(occurrence);
+                    }
+                    let _ = self.db.upsert_event(&base);
+                    edited.id = Uuid::new_v4().to_string();
+                    edited.recurrence = Recurrence::None;
+                    edited.exception_dates.clear();
+                    edited.recurrence_until = None;
+                    let _ = self.db.upsert_event(&edited);
+                }
+                2 => {
+                    if let Some(previous) = occurrence.pred_opt() {
+                        let _ = self.db.truncate_event_series(&base.id, previous);
+                    } else {
+                        let _ = self.db.delete_event(&base.id);
+                    }
+                    edited.id = Uuid::new_v4().to_string();
+                    edited.exception_dates.retain(|d| *d >= occurrence);
+                    let _ = self.db.upsert_event(&edited);
+                }
+                _ => { let _ = self.db.upsert_event(&edited); }
+            }
+        } else {
+            let _ = self.db.upsert_event(&edited);
+        }
+        self.status_message = "日程已保存".into();
+        self.reload_all();
+    }
+
+    fn delete_event_occurrence(&mut self, id: &str, occurrence_date: NaiveDate, mode: i32) {
+        if self.is_syncing() {
+            self.status_message = "同步进行中，请稍后再删除日程".into();
+            return;
+        }
+        if let Some(mut ev) = self.events.iter().find(|e| e.id == id).cloned() {
+            if ev.recurrence == Recurrence::None {
+                let _ = self.db.delete_event(id);
+            } else {
+                let occurrence = ev.occurrence_start_on(occurrence_date).unwrap_or(occurrence_date);
+                match mode {
+                    0 => {
+                        if !ev.exception_dates.contains(&occurrence) {
+                            ev.exception_dates.push(occurrence);
+                        }
+                        let _ = self.db.upsert_event(&ev);
+                    }
+                    1 => {
+                        if let Some(previous) = occurrence.pred_opt() {
+                            let _ = self.db.truncate_event_series(id, previous);
+                        } else {
+                            let _ = self.db.delete_event(id);
+                        }
+                    }
+                    _ => { let _ = self.db.delete_event(id); }
+                }
+            }
+        }
+        self.reload_all();
     }
 
     fn calendar_index(&self, cal_id: &str) -> i32 {
@@ -502,11 +617,11 @@ impl RustCalController {
                         let t = if ev.is_all_day {
                             "[全天]".to_string()
                         } else {
-                            format!(
-                                "{}-{}",
-                                ev.start_time.format("%H:%M"),
-                                ev.end_time.format("%H:%M")
-                            )
+                            if ev.start_time.date() == ev.end_time.date() {
+                                format!("{}-{}", ev.start_time.format("%H:%M"), ev.end_time.format("%H:%M"))
+                            } else {
+                                format!("{}-{}", ev.start_time.format("%m-%d %H:%M"), ev.end_time.format("%m-%d %H:%M"))
+                            }
                         };
                         format!("  ■ {} {}", t, ev.summary)
                     })
@@ -654,11 +769,11 @@ impl RustCalController {
                     time_desc: if ev.is_all_day {
                         "全天事件".to_string()
                     } else {
-                        format!(
-                            "{} ~ {}",
-                            ev.start_time.format("%H:%M"),
-                            ev.end_time.format("%H:%M")
-                        )
+                        if ev.start_time.date() == ev.end_time.date() {
+                            format!("{} ~ {}", ev.start_time.format("%H:%M"), ev.end_time.format("%H:%M"))
+                        } else {
+                            format!("{} ~ {}", ev.start_time.format("%m-%d %H:%M"), ev.end_time.format("%m-%d %H:%M"))
+                        }
                     }
                     .into(),
                     reminder_desc: ev
@@ -944,11 +1059,19 @@ impl RustCalController {
                         w.set_ev_cal_idx(0);
                         w.set_ev_urgency_idx(2);
                         w.set_ev_summary("".into());
-                        w.set_ev_date(st.selected_date.format("%Y-%m-%d").to_string().into());
+                        let date_text = st.selected_date.format("%Y-%m-%d").to_string();
+                        w.set_ev_date(date_text.clone().into());
+                        w.set_ev_start_date(date_text.clone().into());
+                        w.set_ev_end_date(date_text.into());
+                        w.set_ev_recurrence_until("".into());
+                        w.set_ev_end_date_focus_token(0);
+                        w.set_ev_end_time_focus_token(0);
+                        w.set_ev_recurrence_until_focus_token(0);
                         w.set_ev_all_day(false);
                         w.set_ev_start_time("09:00".into());
                         w.set_ev_end_time("10:00".into());
                         w.set_ev_recurrence_idx(0);
+                        w.set_ev_edit_scope_idx(0);
                         w.set_ev_reminder("15".into());
                         w.set_ev_description("".into());
                     }
@@ -976,6 +1099,13 @@ impl RustCalController {
                             });
                             w.set_ev_summary(ev.summary.into());
                             w.set_ev_date(ev.start_time.date().format("%Y-%m-%d").to_string().into());
+                            w.set_ev_start_date(ev.start_time.date().format("%Y-%m-%d").to_string().into());
+                            w.set_ev_end_date(ev.end_time.date().format("%Y-%m-%d").to_string().into());
+                            w.set_ev_recurrence_until(ev.recurrence_until
+                                .map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default().into());
+                            w.set_ev_end_date_focus_token(0);
+                            w.set_ev_end_time_focus_token(0);
+                            w.set_ev_recurrence_until_focus_token(0);
                             w.set_ev_all_day(ev.is_all_day);
                             w.set_ev_start_time(ev.start_time.format("%H:%M").to_string().into());
                             w.set_ev_end_time(ev.end_time.format("%H:%M").to_string().into());
@@ -986,6 +1116,7 @@ impl RustCalController {
                                 Recurrence::Monthly => 3,
                                 Recurrence::Yearly => 4,
                             });
+                            w.set_ev_edit_scope_idx(0);
                             w.set_ev_reminder(
                                 ev.reminder_minutes
                                     .map(|m| m.to_string())
@@ -1008,7 +1139,9 @@ impl RustCalController {
                     let cal_idx = w.get_ev_cal_idx();
                     let urg_idx = w.get_ev_urgency_idx();
                     let summary = w.get_ev_summary().trim().to_string();
-                    let date_str = w.get_ev_date().trim().to_string();
+                    let start_date_str = w.get_ev_start_date().trim().to_string();
+                    let end_date_str = w.get_ev_end_date().trim().to_string();
+                    let recurrence_until_str = w.get_ev_recurrence_until().trim().to_string();
                     let all_day = w.get_ev_all_day();
                     let start_str = w.get_ev_start_time().trim().to_string();
                     let end_str = w.get_ev_end_time().trim().to_string();
@@ -1020,19 +1153,87 @@ impl RustCalController {
                         if st.is_syncing() {
                             st.status_message = "同步进行中，请稍后再修改日程".into();
                         } else {
-                            let date = NaiveDate::parse_from_str(&date_str, "%Y-%m-%d")
-                                .unwrap_or_else(|_| Local::now().date_naive());
-                            let start_t = NaiveTime::parse_from_str(&start_str, "%H:%M")
-                                .unwrap_or_else(|_| NaiveTime::from_hms_opt(9, 0, 0).unwrap());
-                            let end_t = NaiveTime::parse_from_str(&end_str, "%H:%M")
-                                .unwrap_or_else(|_| NaiveTime::from_hms_opt(10, 0, 0).unwrap());
+                            let start_date = match NaiveDate::parse_from_str(&start_date_str, "%Y-%m-%d") {
+                                Ok(value) => value,
+                                Err(_) => {
+                                    st.status_message = "开始日期格式错误，请使用 YYYY-MM-DD".into();
+                                    if let Some(w) = win.upgrade() { Self::sync_window_from_state(&w, &state); }
+                                    return;
+                                }
+                            };
+                            let end_date = match NaiveDate::parse_from_str(&end_date_str, "%Y-%m-%d") {
+                                Ok(value) => value,
+                                Err(_) => {
+                                    st.status_message = "结束日期格式错误，请使用 YYYY-MM-DD（已定位到结束日期）".into();
+                                    if let Some(w) = win.upgrade() {
+                                        w.set_ev_end_date_focus_token(w.get_ev_end_date_focus_token() + 1);
+                                        Self::sync_window_from_state(&w, &state);
+                                    }
+                                    return;
+                                }
+                            };
+                            if end_date < start_date {
+                                st.status_message = "结束日期不能早于开始日期（已定位到结束日期）".into();
+                                if let Some(w) = win.upgrade() {
+                                    w.set_ev_end_date_focus_token(w.get_ev_end_date_focus_token() + 1);
+                                    Self::sync_window_from_state(&w, &state);
+                                }
+                                return;
+                            }
+                            let start_t = match NaiveTime::parse_from_str(&start_str, "%H:%M") {
+                                Ok(value) => value,
+                                Err(_) => {
+                                    st.status_message = "开始时间格式错误，请使用 HH:MM".into();
+                                    if let Some(w) = win.upgrade() { Self::sync_window_from_state(&w, &state); }
+                                    return;
+                                }
+                            };
+                            let end_t = match NaiveTime::parse_from_str(&end_str, "%H:%M") {
+                                Ok(value) => value,
+                                Err(_) => {
+                                    st.status_message = "结束时间格式错误，请使用 HH:MM".into();
+                                    if let Some(w) = win.upgrade() { Self::sync_window_from_state(&w, &state); }
+                                    return;
+                                }
+                            };
+                            if !is_valid_event_time_range(
+                                start_date.and_time(start_t),
+                                end_date.and_time(end_t),
+                                all_day,
+                            ) {
+                                st.status_message = "结束日期和时间必须晚于开始日期和时间".into();
+                                if let Some(w) = win.upgrade() {
+                                    w.set_ev_end_time_focus_token(w.get_ev_end_time_focus_token() + 1);
+                                    Self::sync_window_from_state(&w, &state);
+                                }
+                                return;
+                            }
+                            let recurrence_until = if rec_idx > 0 && !recurrence_until_str.is_empty() {
+                                match NaiveDate::parse_from_str(&recurrence_until_str, "%Y-%m-%d") {
+                                    Ok(value) if value >= start_date => Some(value),
+                                    Ok(_) => {
+                                        st.status_message = "重复截止日期不能早于开始日期".into();
+                                        if let Some(w) = win.upgrade() {
+                                            w.set_ev_recurrence_until_focus_token(w.get_ev_recurrence_until_focus_token() + 1);
+                                            Self::sync_window_from_state(&w, &state);
+                                        }
+                                        return;
+                                    }
+                                    Err(_) => {
+                                        st.status_message = "重复截止日期格式错误，请使用 YYYY-MM-DD".into();
+                                        if let Some(w) = win.upgrade() {
+                                            w.set_ev_recurrence_until_focus_token(w.get_ev_recurrence_until_focus_token() + 1);
+                                            Self::sync_window_from_state(&w, &state);
+                                        }
+                                        return;
+                                    }
+                                }
+                            } else { None };
 
-                            let existing_exc = st
-                                .editing_event_id
-                                .as_ref()
-                                .and_then(|eid| st.events.iter().find(|e| &e.id == eid))
-                                .map(|e| e.exception_dates.clone())
-                                .unwrap_or_default();
+                            let existing_event = st.editing_event_id.as_ref()
+                                .and_then(|eid| st.events.iter().find(|e| &e.id == eid)).cloned();
+                            let existing_exc = existing_event.as_ref()
+                                .map(|e| e.exception_dates.clone()).unwrap_or_default();
 
                             let ev = Event {
                                 id: st
@@ -1046,8 +1247,8 @@ impl RustCalController {
                                     summary
                                 },
                                 description: desc,
-                                start_time: date.and_time(start_t),
-                                end_time: date.and_time(end_t),
+                                start_time: start_date.and_time(start_t),
+                                end_time: end_date.and_time(end_t),
                                 is_all_day: all_day,
                                 recurrence: match rec_idx {
                                     1 => Recurrence::Daily,
@@ -1057,6 +1258,7 @@ impl RustCalController {
                                     _ => Recurrence::None,
                                 },
                                 exception_dates: existing_exc,
+                                recurrence_until: recurrence_until,
                                 reminder_minutes: rem_str.parse::<i64>().ok(),
                                 urgency: match urg_idx {
                                     0 => EventUrgency::ImportantUrgent,
@@ -1066,8 +1268,9 @@ impl RustCalController {
                                     _ => EventUrgency::NormalNotUrgent,
                                 },
                             };
-                            let _ = st.db.upsert_event(&ev);
-                            st.reload_all();
+                            let scope = w.get_ev_edit_scope_idx();
+                            let occurrence = st.selected_date;
+                            st.save_event_with_scope(ev, scope, occurrence);
                         }
                     }
                     w.set_show_event_modal(false);
@@ -1097,6 +1300,20 @@ impl RustCalController {
         {
             let win = win.clone();
             let state = Arc::clone(&state);
+            self.window.on_delete_event_occurrence(move |id, mode| {
+                if let Ok(mut st) = state.lock() {
+                    let selected = st.selected_date;
+                    st.delete_event_occurrence(id.as_str(), selected, mode);
+                }
+                if let Some(w) = win.upgrade() {
+                    Self::sync_window_from_state(&w, &state);
+                }
+            });
+        }
+
+        {
+            let win = win.clone();
+            let state = Arc::clone(&state);
             self.window.on_skip_event_once(move |id| {
                 if let Ok(mut st) = state.lock() {
                     if st.is_syncing() {
@@ -1104,8 +1321,9 @@ impl RustCalController {
                     } else {
                         let sel = st.selected_date;
                         if let Some(mut ev) = st.events.iter().find(|e| e.id == id.as_str()).cloned() {
-                            if !ev.exception_dates.contains(&sel) {
-                                ev.exception_dates.push(sel);
+                            let occurrence = ev.occurrence_start_on(sel).unwrap_or(sel);
+                            if !ev.exception_dates.contains(&occurrence) {
+                                ev.exception_dates.push(occurrence);
                                 let _ = st.db.upsert_event(&ev);
                                 st.reload_all();
                             }
